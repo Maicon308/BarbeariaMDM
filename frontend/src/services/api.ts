@@ -12,6 +12,13 @@ export const WS_BASE_URL = (
 
 export const api = axios.create({ baseURL: API_BASE_URL, timeout: 20_000 });
 export const publicApi = axios.create({ baseURL: API_BASE_URL, timeout: 20_000 });
+export const clientApi = axios.create({ baseURL: API_BASE_URL, timeout: 20_000 });
+
+clientApi.interceptors.request.use((config) => {
+  const access = localStorage.getItem("client_access_token");
+  if (access) config.headers.Authorization = `Bearer ${access}`;
+  return config;
+});
 
 interface RetryRequest extends InternalAxiosRequestConfig {
   _retry?: boolean;

@@ -112,6 +112,7 @@ export default function BookingPage() {
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
   const [cpf, setCpf] = useState("");
+  const [customerPassword, setCustomerPassword] = useState("");
   const [loadingShop, setLoadingShop] = useState(true);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -123,7 +124,9 @@ export default function BookingPage() {
     [shop, serviceId],
   );
   const minDate = todayInTimezone(shop?.timezone ?? "America/Sao_Paulo");
-  const canSubmit = Boolean(selectedSlot && customerName.trim().length > 1 && phone.trim().length >= 8);
+  const canSubmit = Boolean(
+    selectedSlot && customerName.trim().length > 1 && phone.trim().length >= 8 && customerPassword.length >= 8,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -202,6 +205,7 @@ export default function BookingPage() {
             customer_name: customerName.trim(),
             phone: phone.trim(),
             cpf: cpf.trim(),
+            customer_password: customerPassword,
           },
         },
       );
@@ -212,6 +216,7 @@ export default function BookingPage() {
       setCustomerName("");
       setPhone("");
       setCpf("");
+      setCustomerPassword("");
       setAvailabilityVersion((version) => version + 1);
       toast.success("Agendamento confirmado!");
     } catch (cause) {
@@ -247,7 +252,10 @@ export default function BookingPage() {
           <span className="brand-mark"><Scissors size={21} /></span>
           <span className="brand-name">{shop.name}<small>BARBEARIA</small></span>
         </a>
-        <span className="topbar-note"><ShieldCheck size={15} /> Agendamento seguro</span>
+        <div className="topbar-actions">
+          <a className="client-login-link" href={`/cliente/login?barbearia=${encodeURIComponent(shop.slug)}`}>Área do cliente</a>
+          <span className="topbar-note"><ShieldCheck size={15} /> Agendamento seguro</span>
+        </div>
       </header>
 
       <main className="booking-layout">
@@ -348,8 +356,9 @@ export default function BookingPage() {
                 <label className="field full">Nome completo<input required minLength={2} maxLength={120} value={customerName} onChange={(event) => setCustomerName(event.target.value)} placeholder="Como podemos te chamar?" /></label>
                 <label className="field">WhatsApp<input required type="tel" minLength={8} maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="(11) 99999-9999" /></label>
                 <label className="field">CPF <span className="optional">opcional</span><input inputMode="numeric" maxLength={14} value={cpf} onChange={(event) => setCpf(event.target.value)} placeholder="000.000.000-00" /></label>
+                <label className="field full">Senha para acessar seus agendamentos<input required type="password" minLength={8} maxLength={128} autoComplete="new-password" value={customerPassword} onChange={(event) => setCustomerPassword(event.target.value)} placeholder="Crie ou informe sua senha (mínimo 8 caracteres)" /></label>
               </div>
-              <p className="privacy-note">Usaremos seus dados apenas para gerenciar seu agendamento.</p>
+              <p className="privacy-note">Use a mesma senha nos próximos agendamentos. Na Área do cliente você acompanha sua agenda e seus cortes de fidelidade.</p>
             </fieldset>
 
             {error && <div className="feedback error" role="alert">{error}</div>}

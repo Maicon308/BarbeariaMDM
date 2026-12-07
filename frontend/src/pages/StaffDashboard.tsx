@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { CalendarDays, Check, Clock3, LogOut, RefreshCw, Scissors, Search, UserRound } from "lucide-react";
+import { CalendarDays, Check, Clock3, Gift, LogOut, RefreshCw, Scissors, Search, UserRound, Users, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { api, WS_BASE_URL } from "../services/api";
+import TeamManagement from "./TeamManagement";
 
 type Shop = {
   name: string;
@@ -23,6 +25,14 @@ type Appointment = {
   service_name: string;
   price: string;
   barber_name: string;
+  payment_method: string;
+  payment_method_display: string;
+  payment_status: string;
+  amount_received: string | null;
+  change_due: string;
+  loyalty_redeemed: boolean;
+  client_loyalty_stamps: number;
+  client_loyalty_rewards: number;
 };
 
 type Page<T> = {
@@ -59,6 +69,15 @@ function formatTime(value: string, timeZone: string) {
   }).format(new Date(value));
 }
 
+function formatShortDate(value: string, timeZone: string) {
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone,
+  }).format(new Date(value));
+}
+
 function formatCurrency(value: string) {
   return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
@@ -89,6 +108,10 @@ export default function StaffDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  const [section, setSection] = useState<"agenda" | "equipe">("agenda");
+  const [checkout, setCheckout] = useState<Appointment | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState("pix");
+  const [cashReceived, setCashReceived] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -166,8 +189,8 @@ export default function StaffDashboard() {
     booked: appointments.filter((item) => item.status === "booked").length,
     confirmed: appointments.filter((item) => item.status === "confirmed").length,
     revenue: appointments
-      .filter((item) => item.status === "completed")
-      .reduce((sum, item) => sum + Number(item.price), 0),
+      .filter((item) => item.status === "completed" && item.payment_status === "paid")
+      .reduce((sum, item) => sum + Math.max(0, Number(item.amount_received || 0) - Number(item.change_due || 0)), 0),
   }), [appointments, pageInfo]);
 
   const updateStatus = useCallback(async (appointment: Appointment, status: Appointment["status"]) => {
@@ -185,6 +208,31 @@ export default function StaffDashboard() {
       setUpdatingId(null);
     }
   }, [slug]);
+
+  const completeAppointment = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!checkout) return;
+    setUpdatingId(checkout.id);
+    try {
+      await api.patch(
+        `/staff/shops/${encodeURIComponent(slug)}/appointments/${checkout.id}/status/`,
+        {
+          status: "completed",
+          payment_method: paymentMethod,
+          ...(paymentMethod === "cash" ? { amount_received: cashReceived } : {}),
+        },
+      );
+      toast.success(paymentMethod === "loyalty" ? "Corte grátis resgatado e atendimento concluído." : "Pagamento lançado e atendimento concluído.");
+      setCheckout(null);
+      setRefreshVersion((version) => version + 1);
+    } catch (cause) {
+      toast.error(errorMessage(cause));
+    } finally {
+      setUpdatingId(null);
+    }
+  }, [cashReceived, checkout, paymentMethod, slug]);
+
+  const isAdmin = shop?.role === "owner" || shop?.role === "admin";
 
   function signOut() {
     localStorage.removeItem("access_token");
@@ -222,14 +270,21 @@ export default function StaffDashboard() {
           </button>
         </div>
 
-        <div className="staff-stats">
+        {isAdmin && (
+          <nav className="panel-tabs" aria-label="Seções do painel">
+            <button type="button" className={section === "agenda" ? "active" : ""} onClick={() => setSection("agenda")}><CalendarDays size={15} />Agenda e caixa</button>
+            <button type="button" className={section === "equipe" ? "active" : ""} onClick={() => setSection("equipe")}><Users size={15} />Equipe e acessos</button>
+          </nav>
+        )}
+
+        {section === "agenda" && <div className="staff-stats">
           <article className="staff-stat"><span>Atendimentos no filtro</span><strong>{counts.total}</strong></article>
           <article className="staff-stat"><span>Aguardando confirmação</span><strong>{counts.booked}</strong></article>
           <article className="staff-stat"><span>Confirmados na página</span><strong>{counts.confirmed}</strong></article>
-          <article className="staff-stat"><span>Serviços concluídos na página</span><strong>{formatCurrency(String(counts.revenue))}</strong></article>
-        </div>
+          <article className="staff-stat"><span>Receita registrada na página</span><strong>{formatCurrency(String(counts.revenue))}</strong></article>
+        </div>}
 
-        <section className="appointments-panel">
+        {section === "equipe" && isAdmin ? <TeamManagement slug={slug} /> : <section className="appointments-panel">
           <div className="appointments-toolbar">
             <label className="filter-control">
               <span><CalendarDays size={15} /> Data</span>
@@ -260,10 +315,12 @@ export default function StaffDashboard() {
             <div className="appointment-list">
               {appointments.map((appointment) => (
                 <article className="appointment-row" key={appointment.id}>
-                  <div className="appointment-time"><Clock3 size={16} /><strong>{shop && formatTime(appointment.starts_at, shop.timezone)}</strong><span>{shop && formatTime(appointment.ends_at, shop.timezone)}</span></div>
+                  <div className="appointment-time"><Clock3 size={16} /><strong>{shop && formatTime(appointment.starts_at, shop.timezone)}</strong><span>{shop && formatShortDate(appointment.starts_at, shop.timezone)}</span><small>{shop && formatTime(appointment.ends_at, shop.timezone)}</small></div>
                   <div className="appointment-client"><strong>{appointment.client_name}</strong><a href={`tel:${appointment.phone}`}>{appointment.phone}</a></div>
                   <div className="appointment-service"><strong>{appointment.service_name}</strong><span>{appointment.barber_name}</span></div>
                   <div className="appointment-meta"><span>{formatCurrency(appointment.price)}</span><span className={statusClass(appointment.status)}>{statusLabels[appointment.status]}</span></div>
+                  {appointment.status === "completed" && <div className="appointment-payment"><span>{appointment.payment_method_display || "Pagamento registrado"}</span>{Number(appointment.change_due) > 0 && <small>Troco: {formatCurrency(appointment.change_due)}</small>}</div>}
+                  {appointment.status !== "completed" && <div className="appointment-loyalty"><Gift size={13} />{appointment.client_loyalty_stamps}/10{appointment.client_loyalty_rewards > 0 && <strong>{appointment.client_loyalty_rewards} grátis</strong>}</div>}
                   <div className="appointment-actions">
                     {appointment.status === "booked" && (
                       <>
@@ -273,7 +330,7 @@ export default function StaffDashboard() {
                     )}
                     {appointment.status === "confirmed" && (
                       <>
-                        <button type="button" className="action-confirm" disabled={updatingId === appointment.id} onClick={() => updateStatus(appointment, "completed")}>Concluir</button>
+                        <button type="button" className="action-confirm" disabled={updatingId === appointment.id} onClick={() => { setCheckout(appointment); setPaymentMethod(appointment.client_loyalty_rewards > 0 ? "loyalty" : "pix"); setCashReceived(appointment.price); }}>Pagamento e concluir</button>
                         <button type="button" className="action-cancel" disabled={updatingId === appointment.id} onClick={() => updateStatus(appointment, "no_show")}>Não compareceu</button>
                       </>
                     )}
@@ -291,8 +348,9 @@ export default function StaffDashboard() {
               <button type="button" disabled={!pageInfo?.next || loading} onClick={() => setPage((value) => value + 1)}>Próxima</button>
             </div>
           </footer>
-        </section>
+        </section>}
       </section>
+      {checkout && <CheckoutDialog appointment={checkout} paymentMethod={paymentMethod} cashReceived={cashReceived} onMethodChange={setPaymentMethod} onCashChange={setCashReceived} onClose={() => setCheckout(null)} onSubmit={completeAppointment} loading={updatingId === checkout.id} />}
     </main>
   );
 }
@@ -303,5 +361,52 @@ function LinkButton({ onClick }: { onClick: () => void }) {
       <span className="brand-mark"><Scissors size={20} /></span>
       <span><strong>Barbearia</strong><small>GESTÃO</small></span>
     </button>
+  );
+}
+
+function CheckoutDialog({
+  appointment,
+  paymentMethod,
+  cashReceived,
+  onMethodChange,
+  onCashChange,
+  onClose,
+  onSubmit,
+  loading,
+}: {
+  appointment: Appointment;
+  paymentMethod: string;
+  cashReceived: string;
+  onMethodChange: (value: string) => void;
+  onCashChange: (value: string) => void;
+  onClose: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  loading: boolean;
+}) {
+  const price = Number(appointment.price);
+  const change = Math.max(0, Number(cashReceived || 0) - price);
+  return (
+    <div className="checkout-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+        <button type="button" className="checkout-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
+        <p className="eyebrow"><Gift size={14} /> FINALIZAR ATENDIMENTO</p>
+        <h2 id="checkout-title">Pagamento e fechamento</h2>
+        <div className="checkout-summary"><span>{appointment.client_name} · {appointment.service_name}</span><strong>{formatCurrency(appointment.price)}</strong><small>{appointment.barber_name} · {appointment.client_loyalty_stamps}/10 cortes de fidelidade</small></div>
+        <form className="checkout-form" onSubmit={onSubmit}>
+          <label className="field">Forma de pagamento
+            <select required value={paymentMethod} onChange={(event) => onMethodChange(event.target.value)}>
+              <option value="pix">Pix</option><option value="card">Cartão</option><option value="check">Cheque</option><option value="cash">Dinheiro</option>
+              {appointment.client_loyalty_rewards > 0 && <option value="loyalty">Cartão fidelidade — usar corte grátis ({appointment.client_loyalty_rewards} disponível)</option>}
+            </select>
+          </label>
+          {paymentMethod === "cash" && <>
+            <label className="field">Valor recebido em dinheiro<input type="number" min={price} step="0.01" required value={cashReceived} onChange={(event) => onCashChange(event.target.value)} /></label>
+            <div className="change-box"><span>Troco para devolver</span><strong>{formatCurrency(String(change))}</strong></div>
+          </>}
+          {paymentMethod === "loyalty" && <div className="loyalty-redeem-note"><Gift size={16} />O corte será marcado como grátis. Nenhum valor será lançado no caixa.</div>}
+          <div className="checkout-actions"><button type="button" className="checkout-cancel" onClick={onClose}>Voltar</button><button type="submit" className="team-submit" disabled={loading}>{loading ? "Salvando..." : "Registrar pagamento e concluir"}</button></div>
+        </form>
+      </section>
+    </div>
   );
 }

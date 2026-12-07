@@ -1,5 +1,6 @@
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.contrib.auth.hashers import check_password
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -31,6 +32,9 @@ class PublicAppointmentSerializer(serializers.Serializer):
     customer_name = serializers.CharField(max_length=120, trim_whitespace=True)
     phone = serializers.RegexField(r"^[0-9+() .-]{8,20}$")
     cpf = serializers.CharField(max_length=14, required=False, allow_blank=True)
+    customer_password = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, write_only=True
+    )
     barber_id = serializers.IntegerField(min_value=1, required=False)
 
     def validate_customer_name(self, value):
@@ -90,4 +94,17 @@ class PublicAppointmentSerializer(serializers.Serializer):
             ) from error
 
         attrs["service"] = service
+        password = attrs.get("customer_password", "")
+        if password and len(password) < 8:
+            raise serializers.ValidationError(
+                {"customer_password": "Use uma senha com pelo menos 8 caracteres."}
+            )
+        existing_client = Client.objects.filter(
+            barbershop=barbershop, phone=attrs["phone"]
+        ).first()
+        if existing_client and existing_client.password_hash:
+            if not password or not check_password(password, existing_client.password_hash):
+                raise serializers.ValidationError(
+                    {"customer_password": "Informe a senha da sua conta de cliente."}
+                )
         return attrs

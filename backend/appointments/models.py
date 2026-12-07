@@ -136,6 +136,9 @@ class Client(models.Model):
     name = models.CharField(max_length=120)
     phone = models.CharField(max_length=20)
     cpf = models.CharField(max_length=11, blank=True)
+    password_hash = models.CharField(max_length=128, blank=True)
+    loyalty_stamps = models.PositiveSmallIntegerField(default=0)
+    loyalty_rewards = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -149,6 +152,14 @@ class Client(models.Model):
     def __str__(self):
         return f"{self.name} ({self.phone})"
 
+    @property
+    def is_authenticated(self):
+        return True
+
+    @property
+    def is_anonymous(self):
+        return False
+
 
 class Appointment(models.Model):
     class Status(models.TextChoices):
@@ -157,6 +168,17 @@ class Appointment(models.Model):
         COMPLETED = "completed", "Concluído"
         CANCELLED = "cancelled", "Cancelado"
         NO_SHOW = "no_show", "Não compareceu"
+
+    class PaymentMethod(models.TextChoices):
+        PIX = "pix", "Pix"
+        CARD = "card", "Cartão"
+        CHECK = "check", "Cheque"
+        CASH = "cash", "Dinheiro"
+        LOYALTY = "loyalty", "Cartão fidelidade"
+
+    class PaymentStatus(models.TextChoices):
+        PENDING = "pending", "Pendente"
+        PAID = "paid", "Pago"
 
     barbershop = models.ForeignKey(
         Barbershop, on_delete=models.PROTECT, related_name="appointments"
@@ -171,9 +193,25 @@ class Appointment(models.Model):
     )
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
+    price_at_booking = models.DecimalField(
+        max_digits=8, decimal_places=2, null=True, blank=True
+    )
     status = models.CharField(
         max_length=12, choices=Status.choices, default=Status.BOOKED
     )
+    payment_method = models.CharField(
+        max_length=12, choices=PaymentMethod.choices, blank=True
+    )
+    payment_status = models.CharField(
+        max_length=12, choices=PaymentStatus.choices, default=PaymentStatus.PENDING
+    )
+    amount_received = models.DecimalField(
+        max_digits=8, decimal_places=2, null=True, blank=True
+    )
+    change_due = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    loyalty_redeemed = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

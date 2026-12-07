@@ -8,13 +8,18 @@ Sistema independente de agendamento e operação de barbearias. O frontend usa R
 - Consulta pública da barbearia e de serviços ativos.
 - Consulta de horários disponíveis por data e serviço.
 - Criação de reserva com nome e WhatsApp; CPF é opcional.
+- Conta do cliente com senha para acompanhar os próprios horários e histórico.
 - Validação de funcionamento, jornada do barbeiro e conflitos de reserva no servidor.
 - Interface responsiva em português para celular e desktop.
-- Painel de equipe com autenticação JWT, filtro por data/status, busca de clientes e atualização do estado dos atendimentos.
+- Painel administrativo para cadastrar barbeiros, criar acessos individuais, redefinir senhas e ativar/desativar profissionais.
+- Agenda da equipe com filtro por data/status, busca de clientes e confirmação dos atendimentos; cada barbeiro acessa apenas a própria agenda.
+- Registro manual de pagamentos em Pix, cartão, cheque, dinheiro ou cartão fidelidade, incluindo cálculo do troco.
+- Cartão fidelidade: a cada 10 atendimentos pagos, o cliente recebe um corte grátis para resgatar.
+- Área do cliente com próximos horários, histórico de serviços, barbeiro, pagamento e progresso da fidelidade.
 - Atualização em tempo real da disponibilidade e da agenda quando uma reserva ou mudança de estado é feita.
 - Dados de demonstração fictícios para testar o agendamento.
 
-Caixa, estoque, fidelidade, pagamentos, notificações por WhatsApp/SMS e integração de cobrança ainda não estão implementados. O painel já restringe a agenda à barbearia e aos atendimentos do barbeiro autenticado; revise a configuração de segurança e os procedimentos de operação antes de usar em produção.
+O painel registra a forma de pagamento informada pela equipe; ele não confirma Pix automaticamente nem processa pagamentos com cartão. Estoque e notificações por WhatsApp/SMS ainda não estão implementados. O acesso do cliente usa senha, sem verificação por SMS nesta versão.
 
 ## Rodar localmente com Docker
 
@@ -25,7 +30,9 @@ Caixa, estoque, fidelidade, pagamentos, notificações por WhatsApp/SMS e integr
 5. Acesse a interface em `http://localhost:8080/`.
 6. A equipe entra em `http://localhost:8080/painel/login` com o usuário Django e o slug da barbearia.
 
-Para experimentar dados fictícios, execute `docker compose exec backend python manage.py seed_demo`. A reserva demo ficará disponível em `http://localhost:8080/barbearia/barbearia-demo` ou `http://localhost:8080/?barbearia=barbearia-demo`. O painel demo fica em `http://localhost:8080/painel/login?barbearia=barbearia-demo`.
+Para experimentar dados fictícios, execute `docker compose exec backend python manage.py seed_demo`. A reserva demo ficará disponível em `http://localhost:8080/barbearia/barbearia-demo` ou `http://localhost:8080/?barbearia=barbearia-demo`. O painel demo fica em `http://localhost:8080/painel/login?barbearia=barbearia-demo`, e a área do cliente em `http://localhost:8080/cliente/login?barbearia=barbearia-demo`.
+
+No ambiente de demonstração local, use `admin.demo` / `AdminDemo123!` para o administrador, `barbeiro.demo` / `BarbeiroDemo123!` para o barbeiro e o telefone `(11) 99999-0001` / `ClienteDemo123!` para o cliente. Essas credenciais são somente para demonstração.
 
 Health check da API: `http://localhost:8000/api/health/`.
 
