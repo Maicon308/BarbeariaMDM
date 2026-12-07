@@ -85,20 +85,9 @@ Exemplo de corpo da reserva:
 - A camada Channels usa memória no Compose e funciona com uma instância Daphne. Para executar várias réplicas do backend, configure uma camada compartilhada, como Redis.
 - O compose fornecido é uma base de desenvolvimento/primeira implantação. Antes de produção, configure estratégia segura de secrets, TLS, observabilidade, política de backup/restore e migrações em janela controlada.
 
-## Publicar no GitHub
+## Repositório
 
-Crie um repositório vazio no GitHub e, na raiz deste projeto, configure o remoto e envie o código:
-
-```powershell
-git init
-git add .
-git commit -m "Initial barbershop platform"
-git branch -M main
-git remote add origin https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git
-git push -u origin main
-```
-
-O `.gitignore` exclui `.env`, bancos locais e dependências instaladas. Nunca envie credenciais reais para o repositório.
+O código está publicado em [Maicon308/BarbeariaMDM](https://github.com/Maicon308/BarbeariaMDM), com as branches `main` e `dev` alinhadas ao sistema local. O `.gitignore` exclui `.env`, bancos locais e dependências instaladas. Nunca envie credenciais reais para o repositório.
 
 ## Verificações
 
