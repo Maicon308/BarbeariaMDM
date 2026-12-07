@@ -1,45 +1,112 @@
-# BarbeariaMDM
+# Sistema de Gestão para Barbearias
 
-SaaS multi-tenant para barbearias com Backend Django/DRF/PostgreSQL e Frontend React/TypeScript/Tailwind.
+Sistema independente de agendamento e operação de barbearias. O frontend usa React, TypeScript, Create React App, React Router, Axios e Tailwind CSS. A API usa Django REST Framework, SimpleJWT e Django Filters, com PostgreSQL e atualizações de agenda em tempo real por Channels/Daphne. Cada cliente, serviço, equipe e reserva pertence a uma barbearia identificada por slug.
 
-## Estrutura
+## O que já funciona
 
-- `Backend`: API Django, modelos multi-tenant, autenticação JWT e cupom térmico.
-- `Frontend`: aplicação React com dashboard, Axios JWT e impressão de cupom.
+- Cadastro de barbearias, serviços, equipe e horários pelo Django Admin.
+- Consulta pública da barbearia e de serviços ativos.
+- Consulta de horários disponíveis por data e serviço.
+- Criação de reserva com nome e WhatsApp; CPF é opcional.
+- Validação de funcionamento, jornada do barbeiro e conflitos de reserva no servidor.
+- Interface responsiva em português para celular e desktop.
+- Painel de equipe com autenticação JWT, filtro por data/status, busca de clientes e atualização do estado dos atendimentos.
+- Atualização em tempo real da disponibilidade e da agenda quando uma reserva ou mudança de estado é feita.
+- Dados de demonstração fictícios para testar o agendamento.
 
-## Local
+Caixa, estoque, fidelidade, pagamentos, notificações por WhatsApp/SMS e integração de cobrança ainda não estão implementados. O painel já restringe a agenda à barbearia e aos atendimentos do barbeiro autenticado; revise a configuração de segurança e os procedimentos de operação antes de usar em produção.
+
+## Rodar localmente com Docker
+
+1. Na raiz, copie `.env.example` para `.env` e ajuste os valores locais: `Copy-Item .env.example .env`.
+2. Inicie os serviços com `docker compose up --build`.
+3. Crie o administrador: `docker compose exec backend python manage.py createsuperuser`.
+4. Cadastre sua barbearia, os horários comerciais, serviços, usuário de barbeiro, vínculo de equipe e jornadas em `http://localhost:8000/admin/`.
+5. Acesse a interface em `http://localhost:8080/`.
+6. A equipe entra em `http://localhost:8080/painel/login` com o usuário Django e o slug da barbearia.
+
+Para experimentar dados fictícios, execute `docker compose exec backend python manage.py seed_demo`. A reserva demo ficará disponível em `http://localhost:8080/barbearia/barbearia-demo` ou `http://localhost:8080/?barbearia=barbearia-demo`. O painel demo fica em `http://localhost:8080/painel/login?barbearia=barbearia-demo`.
+
+Health check da API: `http://localhost:8000/api/health/`.
+
+## Rodar sem Docker
+
+Backend, a partir de `backend/`:
 
 ```powershell
-.\run-dev.bat
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py collectstatic --noinput
+python manage.py seed_demo
+python manage.py runserver
 ```
 
-Backend: http://localhost:8000  
-Frontend: http://localhost:5173
+Frontend, a partir de `frontend/`:
 
-Login SuperAdmin local criado automaticamente pelo Docker:
+```powershell
+npm ci
+npm run dev
+```
 
-- Usuario: `admin`
-- Senha: `admin12345`
+O Create React App inicia em `http://localhost:3000`. A URL padrão da API é `http://localhost:8000/api/v1`; se precisar alterar, defina `REACT_APP_API_URL` antes de iniciar. Mantenha `CORS_ALLOWED_ORIGINS` incluindo a origem do frontend. O SQLite é usado somente quando `DATABASE_URL` não foi definido; para produção, use PostgreSQL.
 
-O SuperAdmin cadastra as barbearias no menu `Barbearias`. A tela inicial e apenas login.
+## API pública inicial
 
-## Produção com Coolify
+- `GET /api/v1/public/shops/{slug}/`
+- `GET /api/v1/public/shops/{slug}/availability/?service_id={id}&date=AAAA-MM-DD`
+- `POST /api/v1/public/shops/{slug}/appointments/`
+- `POST /api/v1/auth/token/` e `POST /api/v1/auth/token/refresh/`
+- `GET /api/v1/staff/shops/{slug}/`
+- `GET /api/v1/staff/shops/{slug}/appointments/?date=AAAA-MM-DD&status=booked&search=nome`
+- `PATCH /api/v1/staff/shops/{slug}/appointments/{id}/status/`
+- WebSocket público sem dados pessoais: `/ws/shops/{slug}/availability/`
 
-1. Crie o projeto no Coolify apontando para o repositório `BarbeariaMDM`.
-2. Use a branch `main`.
-3. Selecione deploy por Docker Compose.
-4. Informe o compose `docker-compose.prod.yml`.
-5. Configure as variáveis:
-   - `SECRET_KEY`
-   - `POSTGRES_DB`
-   - `POSTGRES_USER`
-   - `POSTGRES_PASSWORD`
-   - `ALLOWED_HOSTS`
-   - `CORS_ALLOWED_ORIGINS`
-   - `VITE_API_URL`
-6. Configure os domínios nos serviços `backend` e `frontend`.
+Exemplo de corpo da reserva:
 
-## Branches
+```json
+{
+  "service_id": 1,
+  "starts_at": "2026-12-10T10:00:00-03:00",
+  "barber_id": 1,
+  "customer_name": "Ana Silva",
+  "phone": "(11) 99999-9999",
+  "cpf": ""
+}
+```
 
-- `dev`: ambiente local, com `run-dev.bat`.
-- `main`: produção, pronto para Coolify.
+## Coolify e produção
+
+- Conecte o repositório no Coolify e use o `docker-compose.yml` como serviço Compose.
+- Configure domínio e HTTPS para o frontend e a API; defina `REACT_APP_API_URL` como a URL pública da API incluindo `/api/v1` e configure `CORS_ALLOWED_ORIGINS` com a origem pública do frontend. O endereço WebSocket é derivado da URL da API; configure `REACT_APP_WS_URL` somente se usar uma topologia diferente.
+- Configure `DJANGO_SECRET_KEY` com segredo aleatório, `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` e `CSRF_TRUSTED_ORIGINS`.
+- Substitua as credenciais de exemplo; use serviço/volume PostgreSQL persistente e backups testados. Não exponha a porta do PostgreSQL publicamente.
+- A camada Channels usa memória no Compose e funciona com uma instância Daphne. Para executar várias réplicas do backend, configure uma camada compartilhada, como Redis.
+- O compose fornecido é uma base de desenvolvimento/primeira implantação. Antes de produção, configure estratégia segura de secrets, TLS, observabilidade, política de backup/restore e migrações em janela controlada.
+
+## Publicar no GitHub
+
+Crie um repositório vazio no GitHub e, na raiz deste projeto, configure o remoto e envie o código:
+
+```powershell
+git init
+git add .
+git commit -m "Initial barbershop platform"
+git branch -M main
+git remote add origin https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git
+git push -u origin main
+```
+
+O `.gitignore` exclui `.env`, bancos locais e dependências instaladas. Nunca envie credenciais reais para o repositório.
+
+## Verificações
+
+```powershell
+cd backend
+python manage.py check
+python manage.py test
+cd ..\frontend
+npm ci
+npm run build
+```

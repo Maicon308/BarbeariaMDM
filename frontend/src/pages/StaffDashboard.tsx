@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { CalendarDays, Check, Clock3, LogOut, RefreshCw, Scissors, Search, UserRound } from "lucide-react";
+import toast from "react-hot-toast";
+import { api, WS_BASE_URL } from "../services/api";
+
+type Shop = {
+  name: string;
+  slug: string;
+  role: string;
+  role_display: string;
+  user_name: string;
+  timezone: string;
+};
+
+type Appointment = {
+  id: number;
+  starts_at: string;
+  ends_at: string;
+  status: "booked" | "confirmed" | "completed" | "cancelled" | "no_show";
+  client_name: string;
+  phone: string;
+  service_name: string;
+  price: string;
+  barber_name: string;
+};
+
+type Page<T> = {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
+};
+
+const statusLabels: Record<Appointment["status"], string> = {
+  booked: "Reservado",
+  confirmed: "Confirmado",
+  completed: "Concluído",
+  cancelled: "Cancelado",
+  no_show: "Não compareceu",
+};
+
+function todayInTimezone(timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function formatTime(value: string, timeZone: string) {
+  return new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone,
+  }).format(new Date(value));
+}
+
+function formatCurrency(value: string) {
+  return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function errorMessage(cause: any) {
+  const detail = cause?.response?.data?.detail;
+  if (typeof detail === "string") return detail;
+  const firstFieldError = Object.values(cause?.response?.data ?? {})
+    .flatMap((value: any) => Array.isArray(value) ? value : [value])
+    .find((value) => typeof value === "string");
+  return firstFieldError || "Não foi possível carregar os dados. Tente novamente.";
+}
+
+function statusClass(status: Appointment["status"]) {
+  return `status-badge status-${status}`;
+}
+
+export default function StaffDashboard() {
+  const { slug = "" } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
+  const [shop, setShop] = useState<Shop | null>(null);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [filterDate, setFilterDate] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageInfo, setPageInfo] = useState<Page<Appointment> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [updatingId, setUpdatingId] = useState<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get<Shop>(`/staff/shops/${encodeURIComponent(slug)}/`, { signal: controller.signal })
+      .then(({ data }) => {
+        setShop(data);
+        setFilterDate(todayInTimezone(data.timezone));
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        toast.error(errorMessage(cause));
+        if (cause?.response?.status === 403 || cause?.response?.status === 404) {
+          localStorage.removeItem("access_token");
+          localStorage.removeItem("refresh_token");
+          navigate("/painel/login", { replace: true });
+        }
+      });
+    return () => controller.abort();
+  }, [navigate, slug]);
+
+  useEffect(() => {
+    if (!filterDate) return;
+    const controller = new AbortController();
+    const searchTimer = window.setTimeout(() => {
+      setLoading(true);
+      api.get<Page<Appointment>>(
+        `/staff/shops/${encodeURIComponent(slug)}/appointments/`,
+        {
+          signal: controller.signal,
+          params: {
+            date: filterDate,
+            status: filterStatus || undefined,
+            search: search.trim() || undefined,
+            page,
+          },
+        },
+      )
+        .then(({ data }) => {
+          setPageInfo(data);
+          setAppointments(data.results);
+        })
+        .catch((cause) => {
+          if (!controller.signal.aborted) toast.error(errorMessage(cause));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(searchTimer);
+      controller.abort();
+    };
+  }, [filterDate, filterStatus, page, refreshVersion, search, slug]);
+
+  useEffect(() => {
+    if (!filterDate) return;
+    const socket = new WebSocket(
+      `${WS_BASE_URL}/ws/shops/${encodeURIComponent(slug)}/availability/`,
+    );
+    socket.onmessage = (event) => {
+      try {
+        const notification = JSON.parse(event.data) as { type?: string; date?: string };
+        if (notification.type === "availability.changed" && notification.date === filterDate) {
+          setRefreshVersion((version) => version + 1);
+        }
+      } catch {
+        // O painel continua funcionando se uma mensagem em tempo real vier inválida.
+      }
+    };
+    return () => socket.close();
+  }, [filterDate, slug]);
+
+  const counts = useMemo(() => ({
+    total: pageInfo?.count ?? appointments.length,
+    booked: appointments.filter((item) => item.status === "booked").length,
+    confirmed: appointments.filter((item) => item.status === "confirmed").length,
+    revenue: appointments
+      .filter((item) => item.status === "completed")
+      .reduce((sum, item) => sum + Number(item.price), 0),
+  }), [appointments, pageInfo]);
+
+  const updateStatus = useCallback(async (appointment: Appointment, status: Appointment["status"]) => {
+    setUpdatingId(appointment.id);
+    try {
+      await api.patch(
+        `/staff/shops/${encodeURIComponent(slug)}/appointments/${appointment.id}/status/`,
+        { status },
+      );
+      toast.success(`Atendimento ${statusLabels[status].toLowerCase()}.`);
+      setRefreshVersion((version) => version + 1);
+    } catch (cause) {
+      toast.error(errorMessage(cause));
+    } finally {
+      setUpdatingId(null);
+    }
+  }, [slug]);
+
+  function signOut() {
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("refresh_token");
+    navigate("/painel/login", { replace: true });
+  }
+
+  return (
+    <main className="staff-screen min-h-screen">
+      <header className="staff-header">
+        <LinkButton onClick={() => navigate(`/barbearia/${encodeURIComponent(slug)}`)} />
+        <div className="staff-header-user">
+          <span className="staff-user-name"><UserRound size={15} />{shop?.user_name || "Equipe"}</span>
+          <span className="staff-role">{shop?.role_display || "Equipe"}</span>
+          <button type="button" className="logout-button" onClick={signOut} aria-label="Sair">
+            <LogOut size={17} />
+          </button>
+        </div>
+      </header>
+
+      <section className="staff-content">
+        <div className="staff-title-row">
+          <div>
+            <p className="eyebrow"><Scissors size={14} /> PAINEL DE ATENDIMENTOS</p>
+            <h1>{shop?.name || "Barbearia"}</h1>
+            <p className="staff-subtitle">Acompanhe a agenda e atualize os atendimentos da equipe.</p>
+          </div>
+          <button
+            type="button"
+            className="refresh-button"
+            onClick={() => setRefreshVersion((version) => version + 1)}
+            disabled={loading}
+          >
+            <RefreshCw size={16} className={loading ? "spinning" : ""} /> Atualizar
+          </button>
+        </div>
+
+        <div className="staff-stats">
+          <article className="staff-stat"><span>Atendimentos no filtro</span><strong>{counts.total}</strong></article>
+          <article className="staff-stat"><span>Aguardando confirmação</span><strong>{counts.booked}</strong></article>
+          <article className="staff-stat"><span>Confirmados na página</span><strong>{counts.confirmed}</strong></article>
+          <article className="staff-stat"><span>Serviços concluídos na página</span><strong>{formatCurrency(String(counts.revenue))}</strong></article>
+        </div>
+
+        <section className="appointments-panel">
+          <div className="appointments-toolbar">
+            <label className="filter-control">
+              <span><CalendarDays size={15} /> Data</span>
+              <input type="date" value={filterDate} onChange={(event) => { setFilterDate(event.target.value); setPage(1); }} />
+            </label>
+            <label className="filter-control">
+              <span>Status</span>
+              <select value={filterStatus} onChange={(event) => { setFilterStatus(event.target.value); setPage(1); }}>
+                <option value="">Todos</option>
+                <option value="booked">Reservado</option>
+                <option value="confirmed">Confirmado</option>
+                <option value="completed">Concluído</option>
+                <option value="cancelled">Cancelado</option>
+                <option value="no_show">Não compareceu</option>
+              </select>
+            </label>
+            <label className="filter-control search-control">
+              <span><Search size={15} /> Buscar cliente</span>
+              <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Nome ou telefone" />
+            </label>
+          </div>
+
+          {loading ? (
+            <div className="staff-empty"><span className="loader" /> Carregando agenda...</div>
+          ) : appointments.length === 0 ? (
+            <div className="staff-empty"><CalendarDays size={24} /><strong>Nenhum atendimento encontrado</strong><span>Tente outra data ou altere os filtros.</span></div>
+          ) : (
+            <div className="appointment-list">
+              {appointments.map((appointment) => (
+                <article className="appointment-row" key={appointment.id}>
+                  <div className="appointment-time"><Clock3 size={16} /><strong>{shop && formatTime(appointment.starts_at, shop.timezone)}</strong><span>{shop && formatTime(appointment.ends_at, shop.timezone)}</span></div>
+                  <div className="appointment-client"><strong>{appointment.client_name}</strong><a href={`tel:${appointment.phone}`}>{appointment.phone}</a></div>
+                  <div className="appointment-service"><strong>{appointment.service_name}</strong><span>{appointment.barber_name}</span></div>
+                  <div className="appointment-meta"><span>{formatCurrency(appointment.price)}</span><span className={statusClass(appointment.status)}>{statusLabels[appointment.status]}</span></div>
+                  <div className="appointment-actions">
+                    {appointment.status === "booked" && (
+                      <>
+                        <button type="button" className="action-confirm" disabled={updatingId === appointment.id} onClick={() => updateStatus(appointment, "confirmed")}><Check size={14} /> Confirmar</button>
+                        <button type="button" className="action-cancel" disabled={updatingId === appointment.id} onClick={() => updateStatus(appointment, "cancelled")}>Cancelar</button>
+                      </>
+                    )}
+                    {appointment.status === "confirmed" && (
+                      <>
+                        <button type="button" className="action-confirm" disabled={updatingId === appointment.id} onClick={() => updateStatus(appointment, "completed")}>Concluir</button>
+                        <button type="button" className="action-cancel" disabled={updatingId === appointment.id} onClick={() => updateStatus(appointment, "no_show")}>Não compareceu</button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          <footer className="pagination-bar">
+            <span>{pageInfo?.count ?? 0} atendimento(s)</span>
+            <div>
+              <button type="button" disabled={!pageInfo?.previous || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button>
+              <span>Página {page}</span>
+              <button type="button" disabled={!pageInfo?.next || loading} onClick={() => setPage((value) => value + 1)}>Próxima</button>
+            </div>
+          </footer>
+        </section>
+      </section>
+    </main>
+  );
+}
+
+function LinkButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="staff-brand" onClick={onClick}>
+      <span className="brand-mark"><Scissors size={20} /></span>
+      <span><strong>Barbearia</strong><small>GESTÃO</small></span>
+    </button>
+  );
+}
