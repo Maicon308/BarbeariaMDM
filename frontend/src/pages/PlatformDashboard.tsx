@@ -88,9 +88,9 @@ export default function PlatformDashboard() {
   async function confirmPayment(order: Order) {
     if (!window.confirm(`Confirma que o Pix de ${money(order.amount)} da ${order.shop} foi recebido?`)) return;
     try {
-      const { data } = await api.post<{ license_key: string; shop: string; plan: string }>(`/platform/orders/${order.id}/approve/`);
+      const { data } = await api.post<{ license_key: string; shop: string; plan: string; email: string; email_sent: boolean; email_mode: string }>(`/platform/orders/${order.id}/approve/`);
       setNewKey(data.license_key);
-      setMessage(`Pix confirmado · ${data.shop} · ${data.plan}. Copie a chave agora e envie ao dono da barbearia.`);
+      setMessage(data.email_mode === "console" ? "Modo local: a mensagem foi impressa no terminal da API; configure SMTP para entrega na caixa de entrada." : data.email_sent ? `Pix confirmado - chave enviada para ${data.email}.` : `Pix confirmado, mas o e-mail falhou. Copie a chave e envie para ${data.email}.`);
       await load();
     } catch (cause) { toast.error(errorMessage(cause)); }
   }

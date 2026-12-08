@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Check, Clock3, Crown, KeyRound, LockKeyhole, Scissors, ShieldCheck, Sparkles, WalletCards } from "lucide-react";
+import { Check, Clock3, Copy, Crown, KeyRound, LockKeyhole, Scissors, ShieldCheck, Sparkles, WalletCards } from "lucide-react";
 import toast from "react-hot-toast";
 import { api, publicApi } from "../services/api";
 
@@ -10,9 +10,10 @@ type Billing = { pix_key: string; pix_recipient: string; pix_city: string };
 type SubscriptionInfo = { is_active: boolean; plan: Plan | null; source: string | null; show_countdown: boolean; days_remaining: number | null; subscription_required: boolean };
 type OrderInfo = { id: number; plan: string; amount: string; pix: Billing; message: string };
 type PendingOrder = { id: number; plan: string; amount: string; status: string; created_at: string };
-type OwnerSubscriptionData = { subscription: SubscriptionInfo; plans: Plan[]; pix: Billing; orders: PendingOrder[] };
+type OwnerSubscriptionData = { subscription: SubscriptionInfo; owner_email: string; plans: Plan[]; pix: Billing; orders: PendingOrder[] };
 
 function money(value: string) { return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }); }
+function monthlyPrice(plan: Plan) { return money(String(Number(plan.price) / (plan.duration_days / 30.4375))); }
 function errorMessage(cause: any) {
   const payload = cause?.response?.data;
   const detail = payload?.detail;
@@ -20,8 +21,8 @@ function errorMessage(cause: any) {
   return detail?.message || payload?.message || "Não foi possível concluir. Confira os dados.";
 }
 
-function restoredOrder(data: OwnerSubscriptionData): OrderInfo | null {
-  const pending = data.orders[0];
+function restoredOrder(data: OwnerSubscriptionData, orderId = ""): OrderInfo | null {
+  const pending = orderId ? data.orders.find((item) => String(item.id) === orderId) : data.orders[0];
   return pending ? {
     id: pending.id,
     plan: pending.plan,
@@ -31,20 +32,28 @@ function restoredOrder(data: OwnerSubscriptionData): OrderInfo | null {
   } : null;
 }
 
+function cachedOrder(): OrderInfo | null {
+  try {
+    const saved = sessionStorage.getItem("subscription_checkout");
+    return saved ? JSON.parse(saved) as OrderInfo : null;
+  } catch { return null; }
+}
+
 export default function SubscriptionPage() {
   const navigate = useNavigate();
   const [shopSlug, setShopSlug] = useState(new URLSearchParams(window.location.search).get("barbearia") || "");
   const [plans, setPlans] = useState<Plan[]>([]);
   const [billing, setBilling] = useState<Billing>({ pix_key: "", pix_recipient: "", pix_city: "" });
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
-  const [order, setOrder] = useState<OrderInfo | null>(null);
+  const [order, setOrder] = useState<OrderInfo | null>(cachedOrder);
   const [mode, setMode] = useState<"signup" | "existing">("existing");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState("");
   const [licenseKey, setLicenseKey] = useState("");
   const [showLogin, setShowLogin] = useState(!localStorage.getItem("access_token"));
-  const [form, setForm] = useState({ name: "", slug: "", owner_name: "", username: "", password: "", phone: "", address: "" });
+  const [form, setForm] = useState({ name: "", slug: "", owner_name: "", email: "", username: "", password: "", phone: "", address: "" });
+  const [ownerEmail, setOwnerEmail] = useState("");
   const [login, setLogin] = useState({ username: "", password: "" });
 
   useEffect(() => {
@@ -68,7 +77,8 @@ export default function SubscriptionPage() {
       setSubscription(data.subscription);
       setPlans(data.plans);
       setBilling(data.pix);
-      setOrder(restoredOrder(data));
+      setOwnerEmail(data.owner_email || "");
+      setOrder(restoredOrder(data, new URLSearchParams(window.location.search).get("pedido") || ""));
       setSelectedPlan(data.plans[0]?.code || "");
       setShowLogin(false);
     }).catch(() => setShowLogin(true));
@@ -86,7 +96,8 @@ export default function SubscriptionPage() {
       setSubscription(response.data.subscription);
       setPlans(response.data.plans);
       setBilling(response.data.pix);
-      setOrder(restoredOrder(response.data));
+      setOwnerEmail(response.data.owner_email || "");
+      setOrder(restoredOrder(response.data, new URLSearchParams(window.location.search).get("pedido") || ""));
       setSelectedPlan(response.data.plans[0]?.code || "");
       setShowLogin(false);
     } catch (cause) { localStorage.removeItem("access_token"); localStorage.removeItem("refresh_token"); toast.error(errorMessage(cause)); }
@@ -106,7 +117,10 @@ export default function SubscriptionPage() {
         setLogin({ username: form.username, password: form.password });
         toast.success("Seu teste de 7 dias começou. Entre para acessar o painel.");
       } else {
-        setOrder({ id: data.order?.id, plan: plans.find((plan) => plan.code === selectedPlan)?.name || "", amount: data.order?.amount || "0.00", pix: data.pix || billing, message: data.message });
+        const checkoutOrder = { id: data.order?.id, plan: plans.find((plan) => plan.code === selectedPlan)?.name || "", amount: data.order?.amount || "0.00", pix: data.pix || billing, message: data.message } as OrderInfo;
+        setOrder(checkoutOrder);
+        sessionStorage.setItem("subscription_checkout", JSON.stringify(checkoutOrder));
+        navigate(`/assinatura?barbearia=${encodeURIComponent(data.shop_slug)}&pedido=${checkoutOrder.id}`, { replace: true });
         toast.success("Cadastro criado. Faça o Pix para solicitar a liberação.");
       }
     } catch (cause) { toast.error(errorMessage(cause)); }
@@ -117,8 +131,11 @@ export default function SubscriptionPage() {
     if (!shopSlug) return;
     setSubmitting(true);
     try {
-      const { data } = await api.post<OrderInfo>(`/staff/shops/${encodeURIComponent(shopSlug)}/subscription/`, { plan_code: planCode });
+      if (!ownerEmail.trim()) { toast.error("Informe o e-mail que receber&aacute; a chave."); return; }
+      const { data } = await api.post<OrderInfo>(`/staff/shops/${encodeURIComponent(shopSlug)}/subscription/`, { plan_code: planCode, owner_email: ownerEmail });
       setOrder(data);
+      sessionStorage.setItem("subscription_checkout", JSON.stringify(data));
+      navigate(`/assinatura?barbearia=${encodeURIComponent(shopSlug)}&pedido=${data.id}`);
       toast.success("Pedido criado. Faça o Pix e aguarde a conferência.");
     } catch (cause) { toast.error(errorMessage(cause)); }
     finally { setSubmitting(false); }
@@ -131,13 +148,27 @@ export default function SubscriptionPage() {
       const { data } = await api.post(`/staff/shops/${encodeURIComponent(shopSlug)}/subscription/activate/`, { license_key: licenseKey });
       setSubscription(data.subscription);
       setLicenseKey("");
+      setOrder(null);
+      sessionStorage.removeItem("subscription_checkout");
       toast.success("Plano ativado. Bem-vindo de volta!");
       navigate(`/painel/${encodeURIComponent(shopSlug)}`, { replace: true });
     } catch (cause) { toast.error(errorMessage(cause)); }
     finally { setSubmitting(false); }
   }
 
+  const checkoutOrderId = new URLSearchParams(window.location.search).get("pedido");
   if (loading) return <main className="loading-screen"><span className="loader" />Carregando planos...</main>;
+  if (order && checkoutOrderId === String(order.id)) return (
+    <main className="subscription-screen min-h-screen">
+      <header className="subscription-header"><a href="/" className="subscription-logo"><span><Scissors size={20} /></span><strong>BARBEARIA <em>MDM</em></strong></a><span className="subscription-secure"><ShieldCheck size={15} />Pagamento manual via Pix</span></header>
+      <div className="subscription-content subscription-checkout-content">
+        <button type="button" className="text-link" onClick={() => navigate(`/assinatura?barbearia=${encodeURIComponent(shopSlug)}`)}>Voltar &agrave; assinatura</button>
+        <section className="subscription-hero"><div><p className="eyebrow"><WalletCards size={14} /> FINALIZAR ASSINATURA</p><h1>Conclua seu<br /><em>pagamento Pix.</em></h1><p>Depois da confer&ecirc;ncia manual do pagamento, sua chave &uacute;nica ser&aacute; enviada para o e-mail cadastrado.</p></div><div className="subscription-hero-mark"><CrownShape /></div></section>
+        <OrderCard order={order} />
+      </div>
+      <footer className="subscription-footer">BARBEARIA MDM - Acesso liberado ap&oacute;s a confirma&ccedil;&atilde;o do pagamento.</footer>
+    </main>
+  );
 
   return (
     <main className="subscription-screen min-h-screen">
@@ -151,11 +182,11 @@ export default function SubscriptionPage() {
               <label>Nome da barbearia<input required minLength={2} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
               <label>Identificador do link<input required minLength={2} value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value })} placeholder="ex.: barbearia-central" /></label>
               <label>Nome do responsável<input required minLength={2} value={form.owner_name} onChange={(event) => setForm({ ...form, owner_name: event.target.value })} /></label>
-              <label>Seu usuário<input required minLength={3} value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} autoComplete="username" /></label>
+              <label>E-mail do respons&aacute;vel<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label><label>Seu usuário<input required minLength={3} value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} autoComplete="username" /></label>
               <label>Senha<input required minLength={8} type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} autoComplete="new-password" /></label>
               <label>WhatsApp<input required type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
               <label className="subscription-field-full">Endereço<input value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} /></label>
-              <div className="plan-picker subscription-field-full">{plans.map((plan) => <button type="button" key={plan.code} className={selectedPlan === plan.code ? "selected" : ""} onClick={() => setSelectedPlan(plan.code)}><span>{plan.name}</span><strong>{plan.is_trial ? "Grátis" : money(plan.price)}</strong>{selectedPlan === plan.code && <Check size={16} />}</button>)}</div>
+              <div className="plan-picker subscription-field-full">{plans.map((plan) => <button type="button" key={plan.code} className={selectedPlan === plan.code ? "selected" : ""} onClick={() => setSelectedPlan(plan.code)}><span>{plan.name}</span><strong>{plan.is_trial ? "Grátis" : money(plan.price)}</strong>{!plan.is_trial && <small>{monthlyPrice(plan)} / m&ecirc;s</small>}{selectedPlan === plan.code && <Check size={16} />}</button>)}</div>
               <button className="subscription-primary subscription-field-full" type="submit" disabled={submitting}>{submitting ? "Criando..." : selectedPlan === "trial_7" ? "Começar teste de 7 dias" : "Criar conta e solicitar plano"}</button>
             </form><button type="button" className="text-link" onClick={() => setMode("existing")}>Já tenho uma conta</button></section>
             {order && <OrderCard order={order} />}
@@ -165,7 +196,7 @@ export default function SubscriptionPage() {
             {showLogin ? <section className="subscription-panel subscription-login-panel"><p className="eyebrow">JÁ É CLIENTE?</p><h2>Volte ao seu painel</h2><p>Entre com o acesso do dono para escolher um plano, acompanhar o Pix ou ativar sua chave.</p><form className="subscription-form single-column" onSubmit={signIn}><label>Identificador da barbearia<input required value={shopSlug} onChange={(event) => setShopSlug(event.target.value)} placeholder="ex.: barbearia-central" /></label><label>Usuário<input required value={login.username} onChange={(event) => setLogin({ ...login, username: event.target.value })} autoComplete="username" /></label><label>Senha<input required type="password" value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} autoComplete="current-password" /></label><button className="subscription-primary" type="submit" disabled={submitting}><LockKeyhole size={16} />{submitting ? "Entrando..." : "Entrar e gerenciar assinatura"}</button></form><button type="button" className="text-link" onClick={() => setMode("signup")}>Criar uma nova barbearia</button></section> : (
               <>
                 <section className={`subscription-status-card ${subscription?.is_active ? "active" : "expired"}`}><span className="subscription-status-icon">{subscription?.is_active ? <Check size={19} /> : <Clock3 size={19} />}</span><div><p className="eyebrow">{subscription?.is_active ? (subscription.plan?.is_trial ? "PERÍODO DE TESTE" : subscription.show_countdown ? "RENOVAÇÃO PRÓXIMA" : "ASSINATURA ATIVA") : "ACESSO PAUSADO"}</p><h2>{subscription?.is_active ? (subscription.show_countdown ? `${subscription.days_remaining} dia(s) restantes` : subscription.plan?.is_trial ? "Seu período de teste está ativo" : "Sistema liberado") : "Escolha um plano para voltar"}</h2><span>{subscription?.show_countdown ? "Renove agora para manter sua operação ativa." : subscription?.is_active ? "Seu sistema está liberado." : "Seu período terminou. Ative uma licença após a conferência do Pix."}</span></div></section>
-                <section className="subscription-panel"><div className="subscription-panel-heading"><div><p className="eyebrow">PLANOS DISPONÍVEIS</p><h2>Escolha seu próximo ciclo</h2></div></div><div className="owner-plan-grid">{plans.filter((plan) => !plan.is_trial).map((plan) => <button type="button" key={plan.code} className={`owner-plan-card ${selectedPlan === plan.code ? "selected" : ""}`} onClick={() => setSelectedPlan(plan.code)}><span>{plan.name}</span><strong>{money(plan.price)}</strong><small>{plan.duration_days} dias de acesso</small>{selectedPlan === plan.code && <Check size={16} />}</button>)}</div><button type="button" className="subscription-primary" disabled={!selectedPlan || submitting} onClick={() => void createOrder()}><WalletCards size={16} />{submitting ? "Criando pedido..." : "Gerar pedido Pix"}</button>
+                <section className="subscription-panel"><div className="subscription-panel-heading"><div><p className="eyebrow">PLANOS DISPONÍVEIS</p><h2>Escolha seu próximo ciclo</h2></div></div><label className="subscription-email-field">E-mail para receber a chave<input required type="email" autoComplete="email" value={ownerEmail} onChange={(event) => setOwnerEmail(event.target.value)} /></label><div className="owner-plan-grid">{plans.filter((plan) => !plan.is_trial).map((plan) => <button type="button" key={plan.code} className={`owner-plan-card ${selectedPlan === plan.code ? "selected" : ""}`} disabled={submitting} onClick={() => { setSelectedPlan(plan.code); void createOrder(plan.code); }}><span>{plan.name}</span><strong>{money(plan.price)}</strong><small>{plan.duration_days} dias de acesso</small><small>{monthlyPrice(plan)} / m&ecirc;s</small>{selectedPlan === plan.code && <Check size={16} />}</button>)}</div><button type="button" className="subscription-primary" disabled={!selectedPlan || submitting} onClick={() => void createOrder()}><WalletCards size={16} />{submitting ? "Criando pedido..." : "Gerar pedido Pix"}</button>
                   <form className="license-activate-form" onSubmit={activateKey}><label><KeyRound size={15} />Já recebeu uma chave de ativação?<input required value={licenseKey} onChange={(event) => setLicenseKey(event.target.value.toUpperCase())} placeholder="AAAAAA-BBBBBB-CCCCCC-DDDDDD" /></label><button type="submit" disabled={submitting}>Ativar acesso</button></form>
                 </section>
                 {order && <OrderCard order={order} />}
@@ -181,7 +212,7 @@ export default function SubscriptionPage() {
 }
 
 function OrderCard({ order }: { order: OrderInfo }) {
-  return <section className="pix-order-card"><div className="pix-order-icon"><WalletCards size={20} /></div><p className="eyebrow">PEDIDO DE ASSINATURA</p><h2>{order.plan}</h2><strong className="pix-order-price">{money(order.amount)}</strong><p>{order.message}</p>{order.pix.pix_key ? <div className="pix-key-line"><span>Chave Pix</span><strong>{order.pix.pix_key}</strong>{order.pix.pix_recipient && <small>{order.pix.pix_recipient} · {order.pix.pix_city}</small>}</div> : <div className="pix-key-line"><strong>Chave Pix ainda não configurada.</strong><small>Entre em contato com a administração da plataforma.</small></div>}<p className="pix-help">Após pagar, envie o comprovante à administração. A liberação será feita após a conferência e você receberá uma chave para ativar o plano.</p></section>;
+  return <section className="pix-order-card"><div className="pix-order-icon"><WalletCards size={20} /></div><p className="eyebrow">PEDIDO DE ASSINATURA</p><h2>{order.plan}</h2><strong className="pix-order-price">{money(order.amount)}</strong><p>{order.message}</p>{order.pix.pix_key ? <div className="pix-key-line"><span>Chave Pix</span><strong>{order.pix.pix_key}</strong><button type="button" className="pix-copy-button" onClick={() => void navigator.clipboard.writeText(order.pix.pix_key).then(() => toast.success("Chave Pix copiada.")).catch(() => toast.error("Nao foi possivel copiar."))}><Copy size={14} />Copiar chave Pix</button>{order.pix.pix_recipient && <small>{order.pix.pix_recipient} · {order.pix.pix_city}</small>}</div> : <div className="pix-key-line"><strong>Chave Pix ainda não configurada.</strong><small>Entre em contato com a administração da plataforma.</small></div>}<p className="pix-help">Após pagar, envie o comprovante à administração. A liberação será feita após a conferência e você receberá uma chave para ativar o plano.</p></section>;
 }
 
 function CrownShape() { return <div className="crown-shape"><Crown size={55} /><span>PRO</span><Scissors size={72} /></div>; }

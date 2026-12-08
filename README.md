@@ -31,7 +31,7 @@ O painel registra a forma de pagamento informada pela equipe; ele não confirma 
 - Pagamento de assinatura via Pix manual: a administração confere o pagamento e libera uma chave de ativação de uso único. O dono informa a chave no sistema para liberar o plano. O sistema não confirma Pix automaticamente.
 - O painel do dono mostra o contador de expiração somente nos últimos 7 dias de um plano pago. Quando o acesso expira, a barbearia é direcionada à tela de renovação.
 
-No ambiente local, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure preços e os dados Pix em `http://localhost:3000/plataforma`. Os planos pagos vêm desativados até que um preço seja definido. As credenciais administrativas criadas localmente não são adicionadas ao repositório.
+No ambiente local, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure a chave Pix em `http://localhost:3000/plataforma`. Os preços iniciais sugeridos são R$ 179,40 por 6 meses, R$ 299,00 por 1 ano e R$ 719,00 por 3 anos; o administrador pode alterá-los nessa mesma tela. O teste gratuito dura 7 dias e inicia automaticamente no cadastro.
 
 As fotos locais da vitrine são de [Kawê Rodrigues](https://unsplash.com/photos/a-man-cutting-another-mans-hair-in-a-salon-JsiH9gv73n0) e [Redd Francisco](https://unsplash.com/photos/a-man-getting-his-hair-cut-by-a-hair-stylist-PDDvMlScofU), com crédito também exibido na página. Ambas são disponibilizadas sob a [licença Unsplash](https://unsplash.com/license).
 
@@ -102,6 +102,7 @@ Exemplo de corpo da reserva:
 - Conecte o repositório no Coolify e use o `docker-compose.yml` como serviço Compose.
 - Configure domínio e HTTPS para o frontend e a API; defina `REACT_APP_API_URL` como a URL pública da API incluindo `/api/v1` e configure `CORS_ALLOWED_ORIGINS` com a origem pública do frontend. O endereço WebSocket é derivado da URL da API; configure `REACT_APP_WS_URL` somente se usar uma topologia diferente.
 - Configure `DJANGO_SECRET_KEY` com segredo aleatório, `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` e `CSRF_TRUSTED_ORIGINS`.
+- Configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` e `DEFAULT_FROM_EMAIL` para enviar chaves de licença por SMTP. O pagamento Pix continua manual: a chave é enviada depois que o administrador confirma o recebimento.
 - Substitua as credenciais de exemplo; use serviço/volume PostgreSQL persistente e backups testados. Não exponha a porta do PostgreSQL publicamente.
 - A camada Channels usa memória no Compose e funciona com uma instância Daphne. Para executar várias réplicas do backend, configure uma camada compartilhada, como Redis.
 - O compose fornecido é uma base de desenvolvimento/primeira implantação. Antes de produção, configure estratégia segura de secrets, TLS, observabilidade, política de backup/restore e migrações em janela controlada.

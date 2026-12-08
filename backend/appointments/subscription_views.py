@@ -1,10 +1,15 @@
 import hashlib
+import logging
 import secrets
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth import password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.mail import send_mail
+from django.core.validators import validate_email
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -24,6 +29,9 @@ from .models import (
     SubscriptionOrder,
     SubscriptionPlan,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def hash_license_key(value):
@@ -119,6 +127,7 @@ class ShopOnboardingView(APIView):
         data = request.data
         name = str(data.get("name", "")).strip()
         owner_name = str(data.get("owner_name", "")).strip()
+        email = str(data.get("email", "")).strip().lower()
         username = str(data.get("username", "")).strip()
         password = str(data.get("password", ""))
         phone = "".join(character for character in str(data.get("phone", "")) if character.isdigit())
@@ -126,6 +135,12 @@ class ShopOnboardingView(APIView):
         slug = slugify(str(data.get("slug", "") or name))[:80]
         if len(name) < 2 or len(owner_name) < 2 or len(username) < 3 or not slug:
             raise ValidationError({"detail": "Informe o nome da barbearia, responsável e usuário."})
+        if not email:
+            raise ValidationError({"email": "Informe um e-mail valido."})
+        try:
+            validate_email(email)
+        except DjangoValidationError as error:
+            raise ValidationError({"email": "Informe um e-mail valido."})
         if len(password) < 8:
             raise ValidationError({"password": "A senha deve ter pelo menos 8 caracteres."})
         if len(phone) < 8:
@@ -147,6 +162,7 @@ class ShopOnboardingView(APIView):
         with transaction.atomic():
             user = user_model.objects.create_user(
                 username=username,
+                email=email,
                 first_name=name_parts[0],
                 last_name=name_parts[1] if len(name_parts) > 1 else "",
                 password=password,
@@ -201,6 +217,7 @@ class OwnerSubscriptionView(APIView):
         return Response(
             {
                 "subscription": subscription_payload(shop),
+                "owner_email": member.user.email,
                 "plans": [
                     plan_payload(plan)
                     for plan in SubscriptionPlan.objects.filter(is_active=True, is_trial=False, price__gt=0)
@@ -221,6 +238,16 @@ class OwnerSubscriptionView(APIView):
 
     def post(self, request, slug):
         member = owner_membership(request, slug)
+        email = str(request.data.get("owner_email", member.user.email)).strip().lower()
+        if not email:
+            raise ValidationError({"owner_email": "Informe o e-mail para receber a chave de ativacao."})
+        try:
+            validate_email(email)
+        except DjangoValidationError as error:
+            raise ValidationError({"owner_email": "Informe um e-mail valido."}) from error
+        if member.user.email != email:
+            member.user.email = email
+            member.user.save(update_fields=["email"])
         plan_code = str(request.data.get("plan_code", ""))
         plan = get_object_or_404(
             SubscriptionPlan.objects.filter(is_active=True, is_trial=False, price__gt=0),
@@ -368,11 +395,46 @@ class PlatformOrderApproveView(PlatformAdminMixin, APIView):
             )
             if order.status != SubscriptionOrder.Status.PENDING:
                 raise ValidationError({"detail": "Este pedido já foi processado."})
+            owner = order.barbershop.memberships.select_related("user").filter(
+                role=Membership.Role.OWNER, is_active=True
+            ).first()
+            if not owner or not owner.user.email:
+                raise ValidationError({"detail": "Informe um e-mail valido para o responsavel antes de liberar a chave."})
+            try:
+                validate_email(owner.user.email)
+            except DjangoValidationError as error:
+                raise ValidationError({"detail": "O e-mail do responsavel e invalido."}) from error
             code = issue_license_key(order.plan, assigned_to=order.barbershop, order=order)
             order.status = SubscriptionOrder.Status.PAID
             order.paid_at = timezone.now()
             order.save(update_fields=["status", "paid_at"])
-        return Response({"license_key": code, "shop": order.barbershop.name, "plan": order.plan.name})
+        email_sent = False
+        email_mode = "console" if "console.EmailBackend" in settings.EMAIL_BACKEND else "smtp"
+        try:
+            sent_count = send_mail(
+                subject=f"Sua chave de ativacao - {order.barbershop.name}",
+                message=(
+                    f"Ola,\n\n"
+                    f"Confirmamos o pagamento do plano {order.plan.name} para {order.barbershop.name}.\n\n"
+                    f"Sua chave de ativacao unica e:\n{code}\n\n"
+                    "Entre no sistema com o acesso de dono da barbearia, abra Assinatura e informe esta chave. "
+                    "A chave so pode ser usada uma vez.\n"
+                ),
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[owner.user.email],
+                fail_silently=False,
+            )
+            email_sent = sent_count == 1 and email_mode == "smtp"
+        except Exception:
+            logger.exception("Falha ao enviar chave da assinatura para o pedido %s", order.pk)
+        return Response({
+            "license_key": code,
+            "shop": order.barbershop.name,
+            "plan": order.plan.name,
+            "email": owner.user.email,
+            "email_sent": email_sent,
+            "email_mode": email_mode,
+        })
 
 
 class PlatformLicenseKeysView(PlatformAdminMixin, APIView):
