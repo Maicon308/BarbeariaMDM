@@ -22,6 +22,108 @@ class Barbershop(models.Model):
         return self.name
 
 
+class SubscriptionPlan(models.Model):
+    class Code(models.TextChoices):
+        TRIAL_7 = "trial_7", "Teste de 7 dias"
+        MONTHS_6 = "months_6", "6 meses"
+        YEAR_1 = "year_1", "1 ano"
+        YEARS_3 = "years_3", "3 anos"
+
+    code = models.CharField(max_length=16, choices=Code.choices, unique=True)
+    name = models.CharField(max_length=80)
+    duration_days = models.PositiveSmallIntegerField()
+    price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    is_trial = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    display_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["display_order", "duration_days"]
+
+    def __str__(self):
+        return self.name
+
+
+class ShopSubscription(models.Model):
+    class Source(models.TextChoices):
+        TRIAL = "trial", "Teste gratuito"
+        LICENSE = "license", "Chave de licença"
+
+    barbershop = models.OneToOneField(
+        Barbershop, on_delete=models.CASCADE, related_name="subscription"
+    )
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT)
+    source = models.CharField(max_length=12, choices=Source.choices)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_active(self):
+        from django.utils import timezone
+
+        return self.ends_at > timezone.now()
+
+    def __str__(self):
+        return f"{self.barbershop} — {self.plan}"
+
+
+class LicenseKey(models.Model):
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT)
+    key_digest = models.CharField(max_length=64, unique=True)
+    key_hint = models.CharField(max_length=12)
+    is_active = models.BooleanField(default=True)
+    assigned_to = models.ForeignKey(
+        Barbershop, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="issued_license_keys",
+    )
+    order = models.OneToOneField(
+        "SubscriptionOrder", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="license_key",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    activated_at = models.DateTimeField(null=True, blank=True)
+    activated_by = models.ForeignKey(
+        Barbershop, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="activated_license_keys",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.plan} — {self.key_hint}"
+
+
+class SubscriptionOrder(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Aguardando Pix"
+        PAID = "paid", "Pagamento confirmado"
+        CANCELLED = "cancelled", "Cancelado"
+
+    barbershop = models.ForeignKey(
+        Barbershop, on_delete=models.CASCADE, related_name="subscription_orders"
+    )
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    amount = models.DecimalField(max_digits=8, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class PlatformBillingSettings(models.Model):
+    pix_key = models.CharField(max_length=180, blank=True)
+    pix_recipient = models.CharField(max_length=120, blank=True)
+    pix_city = models.CharField(max_length=80, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return "Configuração de cobrança"
+
+
 class Membership(models.Model):
     class Role(models.TextChoices):
         OWNER = "owner", "Dono"
@@ -114,6 +216,7 @@ class Service(models.Model):
         validators=[MinValueValidator(5), MaxValueValidator(480)]
     )
     price = models.DecimalField(max_digits=8, decimal_places=2)
+    is_featured = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -212,6 +315,12 @@ class Appointment(models.Model):
     loyalty_redeemed = models.BooleanField(default=False)
     completed_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    rating = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
+    review = models.CharField(max_length=500, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -229,3 +338,24 @@ class Appointment(models.Model):
 
     def __str__(self):
         return f"{self.client} — {self.starts_at:%d/%m/%Y %H:%M}"
+
+
+class LoyaltyStamp(models.Model):
+    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="loyalty_card_stamps")
+    appointment = models.OneToOneField(
+        Appointment, on_delete=models.CASCADE, related_name="loyalty_stamp"
+    )
+    cycle_number = models.PositiveIntegerField()
+    stamp_number = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(10)]
+    )
+    earned_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["cycle_number", "stamp_number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["client", "cycle_number", "stamp_number"],
+                name="unique_loyalty_stamp_in_cycle",
+            )
+        ]

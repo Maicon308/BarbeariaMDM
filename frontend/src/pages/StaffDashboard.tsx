@@ -5,6 +5,7 @@ import { CalendarDays, Check, Clock3, Gift, LogOut, RefreshCw, Scissors, Search,
 import toast from "react-hot-toast";
 import { api, WS_BASE_URL } from "../services/api";
 import TeamManagement from "./TeamManagement";
+import ServiceManagement from "./ServiceManagement";
 
 type Shop = {
   name: string;
@@ -13,7 +14,12 @@ type Shop = {
   role_display: string;
   user_name: string;
   timezone: string;
+  rating_average: number | null;
+  rating_count: number;
+  is_platform_admin: boolean;
 };
+
+type Subscription = { is_active: boolean; plan: { name: string; is_trial: boolean } | null; show_countdown: boolean; days_remaining: number | null; subscription_required: boolean };
 
 type Appointment = {
   id: number;
@@ -83,8 +89,11 @@ function formatCurrency(value: string) {
 }
 
 function errorMessage(cause: any) {
-  const detail = cause?.response?.data?.detail;
+  const payload = cause?.response?.data;
+  const detail = payload?.detail;
   if (typeof detail === "string") return detail;
+  if (typeof detail?.message === "string") return detail.message;
+  if (typeof payload?.message === "string") return payload.message;
   const firstFieldError = Object.values(cause?.response?.data ?? {})
     .flatMap((value: any) => Array.isArray(value) ? value : [value])
     .find((value) => typeof value === "string");
@@ -108,10 +117,11 @@ export default function StaffDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [section, setSection] = useState<"agenda" | "equipe">("agenda");
+  const [section, setSection] = useState<"agenda" | "equipe" | "servicos">("agenda");
   const [checkout, setCheckout] = useState<Appointment | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [cashReceived, setCashReceived] = useState("");
+  const [subscription, setSubscription] = useState<Subscription | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,6 +132,10 @@ export default function StaffDashboard() {
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
+        if (cause?.response?.status === 402) {
+          navigate(`/assinatura?barbearia=${encodeURIComponent(slug)}`, { replace: true });
+          return;
+        }
         toast.error(errorMessage(cause));
         if (cause?.response?.status === 403 || cause?.response?.status === 404) {
           localStorage.removeItem("access_token");
@@ -131,6 +145,13 @@ export default function StaffDashboard() {
       });
     return () => controller.abort();
   }, [navigate, slug]);
+
+  useEffect(() => {
+    if (!shop || (shop.role !== "owner" && shop.role !== "admin")) return;
+    api.get<{ subscription: Subscription }>(`/staff/shops/${encodeURIComponent(slug)}/subscription/`)
+      .then(({ data }) => setSubscription(data.subscription))
+      .catch(() => setSubscription(null));
+  }, [shop, slug]);
 
   useEffect(() => {
     if (!filterDate) return;
@@ -242,11 +263,14 @@ export default function StaffDashboard() {
 
   return (
     <main className="staff-screen min-h-screen">
+      {shop?.role === "owner" && subscription?.show_countdown && <div className="subscription-countdown"><Clock3 size={14} />Seu plano termina em <strong>{subscription.days_remaining} dia(s)</strong><button type="button" onClick={() => navigate(`/assinatura?barbearia=${encodeURIComponent(slug)}`)}>Renovar agora</button></div>}
       <header className="staff-header">
         <LinkButton onClick={() => navigate(`/barbearia/${encodeURIComponent(slug)}`)} />
         <div className="staff-header-user">
+          {shop?.rating_average && <span className="shop-rating-chip">★ {shop.rating_average} <small>({shop.rating_count})</small></span>}
           <span className="staff-user-name"><UserRound size={15} />{shop?.user_name || "Equipe"}</span>
           <span className="staff-role">{shop?.role_display || "Equipe"}</span>
+          {shop?.is_platform_admin && <button type="button" className="platform-shortcut" onClick={() => navigate("/plataforma")}>Plataforma</button>}
           <button type="button" className="logout-button" onClick={signOut} aria-label="Sair">
             <LogOut size={17} />
           </button>
@@ -274,6 +298,7 @@ export default function StaffDashboard() {
           <nav className="panel-tabs" aria-label="Seções do painel">
             <button type="button" className={section === "agenda" ? "active" : ""} onClick={() => setSection("agenda")}><CalendarDays size={15} />Agenda e caixa</button>
             <button type="button" className={section === "equipe" ? "active" : ""} onClick={() => setSection("equipe")}><Users size={15} />Equipe e acessos</button>
+            <button type="button" className={section === "servicos" ? "active" : ""} onClick={() => setSection("servicos")}><Scissors size={15} />Serviços e preços</button>
           </nav>
         )}
 
@@ -282,9 +307,10 @@ export default function StaffDashboard() {
           <article className="staff-stat"><span>Aguardando confirmação</span><strong>{counts.booked}</strong></article>
           <article className="staff-stat"><span>Confirmados na página</span><strong>{counts.confirmed}</strong></article>
           <article className="staff-stat"><span>Receita registrada na página</span><strong>{formatCurrency(String(counts.revenue))}</strong></article>
+          <article className="staff-stat"><span>Avaliação do serviço</span><strong>{shop?.rating_average ? `★ ${shop.rating_average}` : "—"}<small>{shop?.rating_count ? `${shop.rating_count} nota(s)` : "Sem avaliações"}</small></strong></article>
         </div>}
 
-        {section === "equipe" && isAdmin ? <TeamManagement slug={slug} /> : <section className="appointments-panel">
+        {section === "equipe" && isAdmin ? <TeamManagement slug={slug} /> : section === "servicos" && isAdmin ? <ServiceManagement slug={slug} /> : <section className="appointments-panel">
           <div className="appointments-toolbar">
             <label className="filter-control">
               <span><CalendarDays size={15} /> Data</span>

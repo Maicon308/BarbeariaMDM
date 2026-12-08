@@ -10,6 +10,8 @@ type Barber = {
   username: string;
   is_active: boolean;
   appointment_count: number;
+  rating_average: number | null;
+  rating_count: number;
 };
 
 function errorMessage(cause: any) {
@@ -108,7 +110,7 @@ export default function TeamManagement({ slug }: { slug: string }) {
               {barbers.map((barber) => (
                 <article className={`team-member ${barber.is_active ? "" : "team-member-inactive"}`} key={barber.id}>
                   <span className="team-avatar"><Scissors size={17} /></span>
-                  <div className="team-member-info"><strong>{barber.name}</strong><span>@{barber.username} · {barber.appointment_count} atendimento(s)</span></div>
+                  <div className="team-member-info"><strong>{barber.name}</strong><span>@{barber.username} · {barber.appointment_count} atendimento(s) · {barber.rating_average ? `★ ${barber.rating_average} (${barber.rating_count})` : "sem avaliações"}</span></div>
                   <span className={`team-access ${barber.is_active ? "active" : "inactive"}`}>{barber.is_active ? "Ativo" : "Inativo"}</span>
                   <button type="button" className="team-toggle" onClick={() => toggleBarber(barber)} aria-label={barber.is_active ? `Desativar ${barber.name}` : `Reativar ${barber.name}`}>
                     {barber.is_active ? <UserX size={16} /> : <UserRound size={16} />}

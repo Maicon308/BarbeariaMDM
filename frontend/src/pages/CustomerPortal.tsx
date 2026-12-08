@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { CalendarDays, Check, Clock3, Gift, LogOut, Scissors, UserRound } from "lucide-react";
+import { CalendarDays, Check, Clock3, Gift, LogOut, Scissors, Star, UserRound } from "lucide-react";
 import toast from "react-hot-toast";
 import { clientApi, publicApi } from "../services/api";
 
@@ -16,13 +16,19 @@ type CustomerAppointment = {
   payment_status: string;
   change_due: string;
   loyalty_redeemed: boolean;
+  rating: number | null;
+  review: string;
 };
+
+type LoyaltyStampData = { number: number; date: string; service: string; barber: string };
 
 type CustomerData = {
   name: string;
   phone: string;
   loyalty_stamps: number;
   loyalty_rewards: number;
+  loyalty_cycle: number;
+  loyalty_card: LoyaltyStampData[];
   appointments: CustomerAppointment[];
 };
 
@@ -108,6 +114,7 @@ export function CustomerDashboard() {
   const navigate = useNavigate();
   const [data, setData] = useState<CustomerData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [barbershopPaused, setBarbershopPaused] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,6 +122,10 @@ export function CustomerDashboard() {
       .then(({ data: result }) => setData(result))
       .catch((cause) => {
         if (controller.signal.aborted) return;
+        if (cause?.response?.status === 402) {
+          setBarbershopPaused(true);
+          return;
+        }
         localStorage.removeItem("client_access_token");
         toast.error(cause?.response?.data?.detail || "Entre novamente para acessar sua conta.");
         navigate(`/cliente/login?barbearia=${encodeURIComponent(slug)}`, { replace: true });
@@ -128,7 +139,22 @@ export function CustomerDashboard() {
     navigate(`/cliente/login?barbearia=${encodeURIComponent(slug)}`, { replace: true });
   }
 
+  async function saveRating(appointmentId: number, rating: number, review: string) {
+    try {
+      await clientApi.post(`/client/appointments/${appointmentId}/rating/`, { rating, review });
+      setData((current) => current ? {
+        ...current,
+        appointments: current.appointments.map((appointment) => appointment.id === appointmentId
+          ? { ...appointment, rating, review } : appointment),
+      } : current);
+      toast.success("Obrigado pela avaliação!");
+    } catch (cause: any) {
+      toast.error(cause?.response?.data?.detail || "Não foi possível salvar sua avaliação.");
+    }
+  }
+
   if (loading) return <main className="loading-screen"><span className="loader" />Carregando sua conta...</main>;
+  if (barbershopPaused) return <main className="customer-paused"><Scissors size={28}/><p className="eyebrow">ÁREA DO CLIENTE</p><h1>Voltamos em breve.</h1><p>O sistema desta barbearia está temporariamente pausado. Fale com a equipe para saber mais.</p><Link to={`/?barbearia=${encodeURIComponent(slug)}`}>Voltar para a página da barbearia</Link></main>;
 
   return (
     <main className="staff-screen min-h-screen">
@@ -141,9 +167,13 @@ export function CustomerDashboard() {
         <section className="loyalty-card">
           <div className="loyalty-card-heading"><span className="loyalty-gift"><Gift size={20} /></span><div><p className="eyebrow">CARTÃO FIDELIDADE</p><h2>Seu próximo corte grátis</h2></div></div>
           <div className="loyalty-stamps" aria-label={`${data?.loyalty_stamps ?? 0} de 10 cortes`}>
-            {Array.from({ length: 10 }, (_, index) => <span className={index < (data?.loyalty_stamps ?? 0) ? "stamp filled" : "stamp"} key={index}>{index < (data?.loyalty_stamps ?? 0) ? <Check size={13} /> : index + 1}</span>)}
+            {Array.from({ length: 10 }, (_, index) => {
+              const mark = data?.loyalty_card?.find((item) => item.number === index + 1);
+              const filled = Boolean(mark) || index < (data?.loyalty_stamps ?? 0);
+              return <div className="loyalty-stamp-cell" key={index} title={mark ? `${mark.service} · ${formatDate(mark.date)}` : "Corte ainda não realizado"}><span className={filled ? "stamp filled" : "stamp"}>{filled ? <Check size={13} /> : index + 1}</span><small>{mark ? formatStampDate(mark.date) : "—"}</small></div>;
+            })}
           </div>
-          <div className="loyalty-card-footer"><span>{data?.loyalty_stamps ?? 0} de 10 cortes concluídos</span><strong>{data?.loyalty_rewards ?? 0} corte(s) grátis disponível(is)</strong></div>
+          <div className="loyalty-card-footer"><span>{data?.loyalty_stamps ?? 0} de 10 cortes concluídos · cartão {data?.loyalty_cycle ?? 1}</span><strong>{data?.loyalty_rewards ?? 0} corte(s) grátis disponível(is)</strong></div>
         </section>
         <section className="customer-history">
           <div className="section-heading"><div><p className="eyebrow">AGENDA E HISTÓRICO</p><h2>Seus atendimentos</h2></div><span className="history-count">{data?.appointments.length ?? 0} registro(s)</span></div>
@@ -153,6 +183,7 @@ export function CustomerDashboard() {
               <div><strong>{appointment.service}</strong><span>Com {appointment.barber}</span></div>
               <div><span className={statusClassName(appointment.status)}>{statusNames[appointment.status] || appointment.status}</span><span>{appointment.payment_status}{appointment.payment_method ? ` · ${appointment.payment_method}` : ""}</span></div>
               <div><strong>{appointment.loyalty_redeemed ? "Corte fidelidade" : money(appointment.price)}</strong>{Number(appointment.change_due) > 0 && <span>Troco: {money(appointment.change_due)}</span>}</div>
+              {appointment.status === "completed" && <ReviewForm appointment={appointment} onSave={saveRating} />}
             </article>
           ))}
         </section>
@@ -163,4 +194,34 @@ export function CustomerDashboard() {
 
 function statusClassName(status: string) {
   return `status-badge status-${status}`;
+}
+
+function formatStampDate(value: string) {
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" }).format(new Date(value));
+}
+
+function ReviewForm({ appointment, onSave }: {
+  appointment: CustomerAppointment;
+  onSave: (appointmentId: number, rating: number, review: string) => Promise<void>;
+}) {
+  const [rating, setRating] = useState(appointment.rating || 0);
+  const [review, setReview] = useState(appointment.review || "");
+  const [saving, setSaving] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!rating) return;
+    setSaving(true);
+    await onSave(appointment.id, rating, review);
+    setSaving(false);
+  }
+  return (
+    <form className="customer-review" onSubmit={submit}>
+      <span>{appointment.rating ? "Sua avaliação" : "Como foi seu atendimento?"}</span>
+      <div className="rating-buttons" role="group" aria-label="Nota de 1 a 5">
+        {Array.from({ length: 5 }, (_, index) => <button type="button" key={index} aria-label={`${index + 1} estrelas`} onClick={() => setRating(index + 1)}><Star size={17} fill={index < rating ? "currentColor" : "none"} /></button>)}
+      </div>
+      <textarea maxLength={500} value={review} onChange={(event) => setReview(event.target.value)} placeholder="Conte como foi o atendimento (opcional)" />
+      <button className="review-submit" type="submit" disabled={!rating || saving}>{saving ? "Salvando..." : appointment.rating ? "Atualizar avaliação" : "Enviar avaliação"}</button>
+    </form>
+  );
 }

@@ -21,6 +21,18 @@ Sistema independente de agendamento e operação de barbearias. O frontend usa R
 
 O painel registra a forma de pagamento informada pela equipe; ele não confirma Pix automaticamente nem processa pagamentos com cartão. Estoque e notificações por WhatsApp/SMS ainda não estão implementados. O acesso do cliente usa senha, sem verificação por SMS nesta versão.
 
+## Recursos profissionais e planos
+
+- Vitrine pública responsiva com identidade visual preta e dourada, serviço em destaque, preços, equipe e avaliações.
+- Área do cliente com agenda, histórico e cartão fidelidade numerado de 1 a 10; cada corte realizado mostra a data e o serviço.
+- Avaliação de 1 a 5 estrelas após o atendimento concluído, com nota média visível no perfil do barbeiro.
+- Painel do dono com visão geral, equipe, agenda e configuração de preços e serviço em destaque. Cada barbeiro acessa somente a própria agenda e desempenho; cada cliente acessa somente a própria conta.
+- Assinaturas independentes para cada barbearia: teste de 7 dias, 6 meses, 1 ano e 3 anos. O administrador da plataforma define preços e chave Pix.
+- Pagamento de assinatura via Pix manual: a administração confere o pagamento e libera uma chave de ativação de uso único. O dono informa a chave no sistema para liberar o plano. O sistema não confirma Pix automaticamente.
+- O painel do dono mostra o contador de expiração somente nos últimos 7 dias de um plano pago. Quando o acesso expira, a barbearia é direcionada à tela de renovação.
+
+Na demonstração, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure preços e os dados Pix em `http://localhost:3000/plataforma`. Os planos pagos vêm desativados até que um preço seja definido. As credenciais administrativas criadas localmente não são adicionadas ao repositório.
+
 ## Rodar localmente com Docker
 
 1. Na raiz, copie `.env.example` para `.env` e ajuste os valores locais: `Copy-Item .env.example .env`.

@@ -214,6 +214,8 @@
 .loyalty-card-heading h2,.section-heading h2,.team-intro-card h2 { margin: 6px 0 0; color: #f3f0e9; font: 500 22px Georgia, serif; }
 .loyalty-gift,.team-intro-icon { width: 42px; height: 42px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid #80643f; color: #dfbd83; }
 .loyalty-stamps { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px; margin: 21px 0 14px; }
+.loyalty-stamp-cell { display: grid; justify-items: center; gap: 5px; min-width: 0; }
+.loyalty-stamp-cell small { color: #928a7c; font-size: 8px; white-space: nowrap; }
 .stamp { aspect-ratio: 1; min-width: 24px; display: grid; place-items: center; border: 1px dashed #5a5243; border-radius: 50%; color: #8d887e; font-size: 10px; }
 .stamp.filled { border: 1px solid #c69b5a; background: #c69b5a; color: #1b1710; }
 .loyalty-card-footer { display: flex; justify-content: space-between; gap: 12px; color: #a9a59b; font-size: 10px; }
@@ -227,6 +229,14 @@
 .customer-appointment-date { grid-template-columns: 16px 1fr; align-items: center; }
 .customer-appointment-date svg { color: #dfbd83; }
 .customer-appointment > div:last-child { justify-items: end; }
+.customer-review { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 12px; border: 1px solid #35342f; background: #171715; }
+.customer-review > span { align-self: center; color: #cfc8bb; font-size: 10px; }
+.rating-buttons { display: flex; gap: 3px; }
+.rating-buttons button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: #d9aa55; cursor: pointer; }
+.customer-review textarea { grid-column: 1 / -1; min-height: 54px; resize: vertical; border: 1px solid #3a3934; background: #1d1d1a; padding: 9px; color: #eeeae2; font: inherit; font-size: 10px; outline: none; }
+.customer-review textarea:focus { border-color: #a5814b; }
+.review-submit { grid-column: 2; justify-self: end; padding: 7px 9px; border: 1px solid #80643f; background: transparent; color: #dfbd83; font-size: 9px; cursor: pointer; }
+.review-submit:disabled { opacity: .5; cursor: default; }
 .panel-tabs { display: flex; gap: 7px; margin: 4px 0 17px; border-bottom: 1px solid #35342f; }
 .panel-tabs button { display: inline-flex; align-items: center; gap: 8px; padding: 12px 15px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #aaa69d; font: inherit; font-size: 11px; cursor: pointer; }
 .panel-tabs button.active { border-color: #c69b5a; color: #dfbd83; }

@@ -1,0 +1,388 @@
+import hashlib
+import secrets
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth import password_validation
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.text import slugify
+from rest_framework import status
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import (
+    Barbershop,
+    LicenseKey,
+    Membership,
+    PlatformBillingSettings,
+    ShopSubscription,
+    SubscriptionOrder,
+    SubscriptionPlan,
+)
+
+
+def hash_license_key(value):
+    normalized = "".join(value.upper().split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def issue_license_key(plan, assigned_to=None, order=None):
+    code = "-".join(secrets.token_hex(3).upper() for _ in range(4))
+    LicenseKey.objects.create(
+        plan=plan,
+        key_digest=hash_license_key(code),
+        key_hint=code[-8:],
+        assigned_to=assigned_to,
+        order=order,
+    )
+    return code
+
+
+def billing_settings():
+    return PlatformBillingSettings.objects.first()
+
+
+def plan_payload(plan):
+    return {
+        "id": plan.pk,
+        "code": plan.code,
+        "name": plan.name,
+        "duration_days": plan.duration_days,
+        "price": str(plan.price),
+        "is_trial": plan.is_trial,
+        "is_active": plan.is_active,
+    }
+
+
+def pix_payload():
+    settings = billing_settings()
+    return {
+        "pix_key": settings.pix_key if settings else "",
+        "pix_recipient": settings.pix_recipient if settings else "",
+        "pix_city": settings.pix_city if settings else "",
+    }
+
+
+def owner_membership(request, slug):
+    member = get_object_or_404(
+        Membership.objects.select_related("barbershop", "user"),
+        user=request.user,
+        barbershop__slug=slug,
+        barbershop__is_active=True,
+        is_active=True,
+    )
+    if member.role not in {Membership.Role.OWNER, Membership.Role.ADMIN}:
+        raise PermissionDenied("Somente o dono pode alterar o plano da barbearia.")
+    return member
+
+
+def subscription_payload(shop):
+    try:
+        subscription = shop.subscription
+    except ShopSubscription.DoesNotExist:
+        subscription = None
+    now = timezone.now()
+    active = bool(subscription and subscription.ends_at > now)
+    days_left = max(0, (subscription.ends_at.date() - now.date()).days) if active else 0
+    paid_plan = bool(subscription and not subscription.plan.is_trial)
+    show_countdown = active and paid_plan and days_left <= 7
+    return {
+        "is_active": active,
+        "plan": plan_payload(subscription.plan) if subscription else None,
+        "source": subscription.source if subscription else None,
+        "expires_at": subscription.ends_at if show_countdown else None,
+        "show_countdown": show_countdown,
+        "days_remaining": days_left if show_countdown else None,
+        "subscription_required": not active,
+    }
+
+
+class PublicPlansView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        plans = SubscriptionPlan.objects.filter(is_active=True)
+        return Response({"plans": [plan_payload(plan) for plan in plans], "pix": pix_payload()})
+
+
+class ShopOnboardingView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        data = request.data
+        name = str(data.get("name", "")).strip()
+        owner_name = str(data.get("owner_name", "")).strip()
+        username = str(data.get("username", "")).strip()
+        password = str(data.get("password", ""))
+        phone = "".join(character for character in str(data.get("phone", "")) if character.isdigit())
+        plan_code = str(data.get("plan_code", ""))
+        slug = slugify(str(data.get("slug", "") or name))[:80]
+        if len(name) < 2 or len(owner_name) < 2 or len(username) < 3 or not slug:
+            raise ValidationError({"detail": "Informe o nome da barbearia, responsável e usuário."})
+        if len(password) < 8:
+            raise ValidationError({"password": "A senha deve ter pelo menos 8 caracteres."})
+        if len(phone) < 8:
+            raise ValidationError({"phone": "Informe um telefone com DDD."})
+        user_model = get_user_model()
+        if user_model.objects.filter(username=username).exists():
+            raise ValidationError({"username": "Esse usuário já está em uso."})
+        if Barbershop.objects.filter(slug=slug).exists():
+            raise ValidationError({"slug": "Esse identificador de barbearia já está em uso."})
+        plan = get_object_or_404(SubscriptionPlan, code=plan_code, is_active=True)
+        if not plan.is_trial and plan.price <= 0:
+            raise ValidationError({"plan_code": "Este plano ainda não está disponível para venda."})
+        try:
+            password_validation.validate_password(password)
+        except Exception as error:
+            raise ValidationError({"password": list(getattr(error, "messages", [str(error)]))}) from error
+
+        name_parts = owner_name.split(maxsplit=1)
+        with transaction.atomic():
+            user = user_model.objects.create_user(
+                username=username,
+                first_name=name_parts[0],
+                last_name=name_parts[1] if len(name_parts) > 1 else "",
+                password=password,
+            )
+            shop = Barbershop.objects.create(
+                name=name,
+                slug=slug,
+                phone=phone,
+                address=str(data.get("address", "")).strip(),
+            )
+            Membership.objects.create(
+                barbershop=shop, user=user, role=Membership.Role.OWNER, is_active=True
+            )
+            if plan.is_trial:
+                now = timezone.now()
+                ShopSubscription.objects.create(
+                    barbershop=shop,
+                    plan=plan,
+                    source=ShopSubscription.Source.TRIAL,
+                    starts_at=now,
+                    ends_at=now + timedelta(days=plan.duration_days),
+                )
+                return Response(
+                    {"shop_slug": shop.slug, "trial_started": True, "message": "Seu teste de 7 dias começou. Entre para configurar a barbearia."},
+                    status=status.HTTP_201_CREATED,
+                )
+
+            order = SubscriptionOrder.objects.create(
+                barbershop=shop, plan=plan, amount=plan.price
+            )
+        return Response(
+            {
+                "shop_slug": shop.slug,
+                "trial_started": False,
+                "order": {"id": order.pk, "status": order.status, "amount": str(order.amount)},
+                "pix": pix_payload(),
+                "message": "Faça o Pix e aguarde a confirmação. A chave de ativação será liberada após a conferência.",
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class OwnerSubscriptionView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, slug):
+        member = owner_membership(request, slug)
+        shop = member.barbershop
+        pending_orders = shop.subscription_orders.select_related("plan").filter(
+            status=SubscriptionOrder.Status.PENDING
+        )
+        return Response(
+            {
+                "subscription": subscription_payload(shop),
+                "plans": [
+                    plan_payload(plan)
+                    for plan in SubscriptionPlan.objects.filter(is_active=True, is_trial=False, price__gt=0)
+                ],
+                "pix": pix_payload(),
+                "orders": [
+                    {
+                        "id": order.pk,
+                        "plan": order.plan.name,
+                        "amount": str(order.amount),
+                        "status": order.get_status_display(),
+                        "created_at": order.created_at,
+                    }
+                    for order in pending_orders
+                ],
+            }
+        )
+
+    def post(self, request, slug):
+        member = owner_membership(request, slug)
+        plan_code = str(request.data.get("plan_code", ""))
+        plan = get_object_or_404(
+            SubscriptionPlan.objects.filter(is_active=True, is_trial=False, price__gt=0),
+            code=plan_code,
+        )
+        order = SubscriptionOrder.objects.create(
+            barbershop=member.barbershop,
+            plan=plan,
+            amount=plan.price,
+        )
+        return Response(
+            {
+                "id": order.pk,
+                "plan": plan.name,
+                "amount": str(order.amount),
+                "pix": pix_payload(),
+                "message": "Faça o Pix e envie o comprovante para a administração. Após a conferência, você receberá sua chave de ativação.",
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class OwnerLicenseActivationView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        member = owner_membership(request, slug)
+        code = str(request.data.get("license_key", ""))
+        if not code:
+            raise ValidationError({"license_key": "Informe a chave de ativação."})
+        with transaction.atomic():
+            key = LicenseKey.objects.select_for_update().select_related("plan").filter(
+                key_digest=hash_license_key(code), is_active=True, activated_by__isnull=True
+            ).first()
+            if not key or (key.assigned_to_id and key.assigned_to_id != member.barbershop_id):
+                raise AuthenticationFailed("Chave inválida, já utilizada ou vinculada a outra barbearia.")
+            now = timezone.now()
+            current = ShopSubscription.objects.select_for_update().filter(
+                barbershop=member.barbershop
+            ).first()
+            starts_at = now
+            if current and current.ends_at > now:
+                starts_at = current.ends_at
+            ends_at = starts_at + timedelta(days=key.plan.duration_days)
+            if current:
+                current.plan = key.plan
+                current.source = ShopSubscription.Source.LICENSE
+                current.starts_at = starts_at
+                current.ends_at = ends_at
+                current.save(update_fields=["plan", "source", "starts_at", "ends_at", "updated_at"])
+            else:
+                current = ShopSubscription.objects.create(
+                    barbershop=member.barbershop,
+                    plan=key.plan,
+                    source=ShopSubscription.Source.LICENSE,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                )
+            key.activated_by = member.barbershop
+            key.activated_at = now
+            key.is_active = False
+            key.save(update_fields=["activated_by", "activated_at", "is_active"])
+        return Response({"subscription": subscription_payload(member.barbershop), "message": "Plano ativado com sucesso."})
+
+
+class PlatformAdminMixin:
+    permission_classes = [IsAuthenticated]
+
+    def check_admin(self, request):
+        if not request.user.is_superuser:
+            raise PermissionDenied("Acesso exclusivo à administração da plataforma.")
+
+
+class PlatformPlansView(PlatformAdminMixin, APIView):
+    def get(self, request):
+        self.check_admin(request)
+        return Response([plan_payload(plan) for plan in SubscriptionPlan.objects.all()])
+
+
+class PlatformPlanDetailView(PlatformAdminMixin, APIView):
+    def patch(self, request, plan_id):
+        self.check_admin(request)
+        plan = get_object_or_404(SubscriptionPlan, pk=plan_id, is_trial=False)
+        try:
+            price = Decimal(str(request.data.get("price")))
+        except (InvalidOperation, TypeError, ValueError) as error:
+            raise ValidationError({"price": "Informe um valor válido."}) from error
+        if price < 0 or price > Decimal("999999.99"):
+            raise ValidationError({"price": "O preço não pode ser negativo."})
+        plan.price = price
+        if "is_active" in request.data:
+            plan.is_active = bool(request.data.get("is_active")) and price > 0
+        elif price > 0:
+            plan.is_active = True
+        else:
+            plan.is_active = False
+        plan.save(update_fields=["price", "is_active"])
+        return Response(plan_payload(plan))
+
+
+class PlatformBillingSettingsView(PlatformAdminMixin, APIView):
+    def get(self, request):
+        self.check_admin(request)
+        settings, _ = PlatformBillingSettings.objects.get_or_create(pk=1)
+        return Response(pix_payload())
+
+    def patch(self, request):
+        self.check_admin(request)
+        settings, _ = PlatformBillingSettings.objects.get_or_create(pk=1)
+        for field in ("pix_key", "pix_recipient", "pix_city"):
+            if field in request.data:
+                setattr(settings, field, str(request.data[field]).strip()[:180])
+        settings.save()
+        return Response(pix_payload())
+
+
+class PlatformOrdersView(PlatformAdminMixin, APIView):
+    def get(self, request):
+        self.check_admin(request)
+        orders = SubscriptionOrder.objects.select_related("barbershop", "plan").all()[:100]
+        return Response(
+            [
+                {
+                    "id": order.pk,
+                    "shop": order.barbershop.name,
+                    "slug": order.barbershop.slug,
+                    "plan": order.plan.name,
+                    "amount": str(order.amount),
+                    "status": order.status,
+                    "status_display": order.get_status_display(),
+                    "created_at": order.created_at,
+                }
+                for order in orders
+            ]
+        )
+
+
+class PlatformOrderApproveView(PlatformAdminMixin, APIView):
+    def post(self, request, order_id):
+        self.check_admin(request)
+        with transaction.atomic():
+            order = get_object_or_404(
+                SubscriptionOrder.objects.select_for_update().select_related("plan", "barbershop"),
+                pk=order_id,
+            )
+            if order.status != SubscriptionOrder.Status.PENDING:
+                raise ValidationError({"detail": "Este pedido já foi processado."})
+            code = issue_license_key(order.plan, assigned_to=order.barbershop, order=order)
+            order.status = SubscriptionOrder.Status.PAID
+            order.paid_at = timezone.now()
+            order.save(update_fields=["status", "paid_at"])
+        return Response({"license_key": code, "shop": order.barbershop.name, "plan": order.plan.name})
+
+
+class PlatformLicenseKeysView(PlatformAdminMixin, APIView):
+    def post(self, request):
+        self.check_admin(request)
+        plan = get_object_or_404(
+            SubscriptionPlan.objects.filter(is_active=True, is_trial=False),
+            code=str(request.data.get("plan_code", "")),
+        )
+        if plan.price <= 0:
+            raise ValidationError({"plan_code": "Defina um preço antes de gerar chaves."})
+        code = issue_license_key(plan)
+        return Response({"license_key": code, "plan": plan.name}, status=status.HTTP_201_CREATED)

@@ -4,26 +4,79 @@ from django.contrib.auth.hashers import check_password
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Appointment, Barbershop, Client, Service
+from .models import Appointment, Barbershop, Client, Membership, Service
 
 
 class ServiceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Service
-        fields = ["id", "name", "description", "duration_minutes", "price"]
+        fields = ["id", "name", "description", "duration_minutes", "price", "is_featured"]
 
 
 class PublicBarbershopSerializer(serializers.ModelSerializer):
     services = serializers.SerializerMethodField()
+    barbers = serializers.SerializerMethodField()
+    reviews = serializers.SerializerMethodField()
+    rating_average = serializers.SerializerMethodField()
 
     class Meta:
         model = Barbershop
-        fields = ["name", "slug", "phone", "address", "timezone", "services"]
+        fields = [
+            "name", "slug", "phone", "address", "timezone", "services",
+            "barbers", "reviews", "rating_average",
+        ]
 
     def get_services(self, barbershop):
         return ServiceSerializer(
             barbershop.services.filter(is_active=True), many=True
         ).data
+
+    def get_barbers(self, barbershop):
+        from django.db.models import Avg, Count
+
+        members = Membership.objects.filter(
+            barbershop=barbershop,
+            role=Membership.Role.BARBER,
+            is_active=True,
+            user__is_active=True,
+        ).select_related("user")
+        results = []
+        for member in members:
+            rating = member.appointments.filter(rating__isnull=False).aggregate(
+                average=Avg("rating"), count=Count("rating")
+            )
+            results.append(
+                {
+                    "id": member.pk,
+                    "name": member.user.get_full_name() or member.user.username,
+                    "rating_average": round(rating["average"], 1) if rating["average"] else None,
+                    "rating_count": rating["count"],
+                }
+            )
+        return results
+
+    def get_reviews(self, barbershop):
+        return [
+            {
+                "rating": appointment.rating,
+                "review": appointment.review,
+                "service": appointment.service.name,
+                "barber": appointment.barber.user.get_full_name()
+                or appointment.barber.user.username,
+                "completed_at": appointment.completed_at,
+            }
+            for appointment in barbershop.appointments.filter(
+                rating__isnull=False
+            ).select_related("service", "barber__user").order_by("-completed_at")[:6]
+        ]
+
+    def get_rating_average(self, barbershop):
+        from django.db.models import Avg
+
+        value = barbershop.appointments.filter(rating__isnull=False).aggregate(
+            average=Avg("rating")
+        )["average"]
+        return round(value, 1) if value else None
 
 
 class PublicAppointmentSerializer(serializers.Serializer):

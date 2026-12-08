@@ -35,6 +35,10 @@ export default function LoginPage() {
       await api.get(`/staff/shops/${encodeURIComponent(slug)}/`);
       navigate(`/painel/${encodeURIComponent(slug)}`, { replace: true });
     } catch (cause: any) {
+      if (cause?.response?.status === 402) {
+        navigate(`/assinatura?barbearia=${encodeURIComponent(slug)}`, { replace: true });
+        return;
+      }
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
       const detail = cause?.response?.data?.detail;

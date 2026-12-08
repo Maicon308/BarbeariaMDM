@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
 from django_filters.rest_framework import DjangoFilterBackend
 from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -20,9 +21,13 @@ from rest_framework_simplejwt.tokens import AccessToken
 from .availability import get_available_slots
 from .client_auth import ClientTokenAuthentication
 from .filters import AppointmentFilter
-from .models import Appointment, Barbershop, BarberHour, BusinessHour, Client, Membership
+from .models import (
+    Appointment, Barbershop, BarberHour, BusinessHour, Client, LoyaltyStamp,
+    Membership, Service,
+)
 from .serializers import PublicAppointmentSerializer, PublicBarbershopSerializer
 from .realtime import publish_availability_change
+from .subscription_access import require_shop_subscription
 from .staff_serializers import (
     BarberCreateSerializer,
     BarberUpdateSerializer,
@@ -32,24 +37,28 @@ from .staff_serializers import (
 
 
 def get_staff_membership(user, slug):
-    return get_object_or_404(
+    membership = get_object_or_404(
         Membership.objects.select_related("barbershop", "user"),
         user=user,
         barbershop__slug=slug,
         barbershop__is_active=True,
         is_active=True,
     )
+    require_shop_subscription(membership.barbershop)
+    return membership
 
 
 class PublicBarbershopView(APIView):
     def get(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
+        require_shop_subscription(barbershop)
         return Response(PublicBarbershopSerializer(barbershop).data)
 
 
 class AvailabilityView(APIView):
     def get(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
+        require_shop_subscription(barbershop)
         date_value = request.query_params.get("date")
         service_id = request.query_params.get("service_id")
         if not date_value or not service_id:
@@ -80,6 +89,7 @@ class AvailabilityView(APIView):
 class PublicAppointmentCreateView(APIView):
     def post(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
+        require_shop_subscription(barbershop)
         serializer = PublicAppointmentSerializer(
             data=request.data, context={"barbershop": barbershop}
         )
@@ -196,6 +206,12 @@ class StaffShopView(APIView):
 
     def get(self, request, slug):
         membership = get_staff_membership(request.user, slug)
+        ratings = Appointment.objects.filter(
+            barbershop=membership.barbershop, rating__isnull=False
+        )
+        if membership.role == Membership.Role.BARBER:
+            ratings = ratings.filter(barber=membership)
+        rating_summary = ratings.aggregate(average=Avg("rating"), count=Count("rating"))
         return Response(
             {
                 "id": membership.barbershop_id,
@@ -205,6 +221,10 @@ class StaffShopView(APIView):
                 "role": membership.role,
                 "role_display": membership.get_role_display(),
                 "user_name": request.user.get_full_name() or request.user.get_username(),
+                "rating_average": round(rating_summary["average"], 1)
+                if rating_summary["average"] else None,
+                "rating_count": rating_summary["count"],
+                "is_platform_admin": request.user.is_superuser,
             }
         )
 
@@ -327,6 +347,26 @@ class StaffAppointmentStatusView(APIView):
                         "paid_at",
                     ]
                 )
+                if payment_method != Appointment.PaymentMethod.LOYALTY:
+                    last_stamp = LoyaltyStamp.objects.filter(client=client).order_by(
+                        "-cycle_number", "-stamp_number"
+                    ).first()
+                    if last_stamp is None:
+                        cycle_number = 1
+                        stamp_number = 10 if client.loyalty_rewards else max(1, client.loyalty_stamps)
+                    elif last_stamp.stamp_number >= 10:
+                        cycle_number = last_stamp.cycle_number + 1
+                        stamp_number = 1
+                    else:
+                        cycle_number = last_stamp.cycle_number
+                        stamp_number = last_stamp.stamp_number + 1
+                    LoyaltyStamp.objects.create(
+                        client=client,
+                        appointment=appointment,
+                        cycle_number=cycle_number,
+                        stamp_number=stamp_number,
+                        earned_at=appointment.completed_at,
+                    )
             else:
                 appointment.status = next_status
                 appointment.save(update_fields=["status"])
@@ -364,6 +404,10 @@ class BarberTeamView(APIView):
                     "username": member.user.username,
                     "is_active": member.is_active and member.user.is_active,
                     "appointment_count": member.appointments.count(),
+                    "rating_average": member.appointments.filter(
+                        rating__isnull=False
+                    ).aggregate(average=Avg("rating"))["average"],
+                    "rating_count": member.appointments.filter(rating__isnull=False).count(),
                 }
                 for member in members
             ]
@@ -411,6 +455,8 @@ class BarberTeamView(APIView):
                 "username": user.username,
                 "is_active": True,
                 "appointment_count": 0,
+                "rating_average": None,
+                "rating_count": 0,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -448,12 +494,80 @@ class BarberTeamMemberView(APIView):
         )
 
 
+class StaffServiceListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_manager(self, request, slug):
+        member = get_staff_membership(request.user, slug)
+        if member.role not in {Membership.Role.OWNER, Membership.Role.ADMIN}:
+            raise PermissionDenied("Somente o dono pode alterar serviços e preços.")
+        return member
+
+    def get(self, request, slug):
+        manager = self.get_manager(request, slug)
+        return Response(
+            [
+                {
+                    "id": service.pk,
+                    "name": service.name,
+                    "description": service.description,
+                    "duration_minutes": service.duration_minutes,
+                    "price": str(service.price),
+                    "is_featured": service.is_featured,
+                }
+                for service in Service.objects.filter(barbershop=manager.barbershop)
+            ]
+        )
+
+
+class StaffServiceDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, slug, service_id):
+        manager = get_staff_membership(request.user, slug)
+        if manager.role not in {Membership.Role.OWNER, Membership.Role.ADMIN}:
+            raise PermissionDenied("Somente o dono pode alterar serviços e preços.")
+        service = get_object_or_404(
+            Service, pk=service_id, barbershop=manager.barbershop
+        )
+        if "price" in request.data:
+            try:
+                price = Decimal(str(request.data["price"]))
+            except Exception as error:
+                raise ValidationError({"price": "Informe um preço válido."}) from error
+            if price < 0 or price > Decimal("999999.99"):
+                raise ValidationError({"price": "O preço deve ficar entre R$ 0,00 e R$ 999.999,99."})
+            service.price = price
+        if "is_featured" in request.data:
+            featured = bool(request.data["is_featured"])
+            with transaction.atomic():
+                if featured:
+                    Service.objects.filter(barbershop=manager.barbershop).exclude(
+                        pk=service.pk
+                    ).update(is_featured=False)
+                service.is_featured = featured
+                service.save()
+        else:
+            service.save()
+        return Response(
+            {
+                "id": service.pk,
+                "name": service.name,
+                "description": service.description,
+                "duration_minutes": service.duration_minutes,
+                "price": str(service.price),
+                "is_featured": service.is_featured,
+            }
+        )
+
+
 class ClientLoginView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
     def post(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
+        require_shop_subscription(barbershop)
         phone = "".join(character for character in str(request.data.get("phone", "")) if character.isdigit())
         password = str(request.data.get("password", ""))
         client = Client.objects.filter(barbershop=barbershop, phone=phone).first()
@@ -473,6 +587,7 @@ class ClientPortalView(APIView):
 
     def get(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
+        require_shop_subscription(barbershop)
         client = request.user
         if client.barbershop_id != barbershop.pk:
             raise PermissionDenied("Esta conta não pertence a esta barbearia.")
@@ -481,12 +596,30 @@ class ClientPortalView(APIView):
             .select_related("service", "barber__user")
             .order_by("-starts_at")
         )
+        last_stamp = LoyaltyStamp.objects.filter(client=client).order_by(
+            "-cycle_number", "-stamp_number"
+        ).first()
+        cycle_number = last_stamp.cycle_number if last_stamp else 1
+        card_stamps = LoyaltyStamp.objects.filter(
+            client=client, cycle_number=cycle_number
+        ).select_related("appointment__service", "appointment__barber__user")
         return Response(
             {
                 "name": client.name,
                 "phone": client.phone,
                 "loyalty_stamps": client.loyalty_stamps,
                 "loyalty_rewards": client.loyalty_rewards,
+                "loyalty_cycle": cycle_number,
+                "loyalty_card": [
+                    {
+                        "number": stamp.stamp_number,
+                        "date": stamp.earned_at,
+                        "service": stamp.appointment.service.name,
+                        "barber": stamp.appointment.barber.user.get_full_name()
+                        or stamp.appointment.barber.user.username,
+                    }
+                    for stamp in card_stamps
+                ],
                 "appointments": [
                     {
                         "id": appointment.pk,
@@ -502,8 +635,37 @@ class ClientPortalView(APIView):
                         "payment_status": appointment.get_payment_status_display(),
                         "change_due": appointment.change_due,
                         "loyalty_redeemed": appointment.loyalty_redeemed,
+                        "rating": appointment.rating,
+                        "review": appointment.review,
                     }
                     for appointment in appointments
                 ],
             }
         )
+
+
+class ClientRatingView(APIView):
+    authentication_classes = [ClientTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, appointment_id):
+        appointment = get_object_or_404(
+            Appointment.objects.select_related("client"),
+            pk=appointment_id,
+            client=request.user,
+        )
+        if appointment.status != Appointment.Status.COMPLETED:
+            raise ValidationError({"detail": "Avalie depois que o atendimento for concluído."})
+        try:
+            rating = int(request.data.get("rating"))
+        except (TypeError, ValueError) as error:
+            raise ValidationError({"rating": "Escolha uma nota de 1 a 5."}) from error
+        if not 1 <= rating <= 5:
+            raise ValidationError({"rating": "Escolha uma nota de 1 a 5."})
+        review = str(request.data.get("review", "")).strip()
+        if len(review) > 500:
+            raise ValidationError({"review": "A avaliação deve ter até 500 caracteres."})
+        appointment.rating = rating
+        appointment.review = review
+        appointment.save(update_fields=["rating", "review"])
+        return Response({"rating": appointment.rating, "review": appointment.review})

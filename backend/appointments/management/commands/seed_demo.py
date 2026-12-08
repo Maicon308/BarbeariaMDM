@@ -11,8 +11,12 @@ from appointments.models import (
     BarberHour,
     BusinessHour,
     Client,
+    LoyaltyStamp,
+    PlatformBillingSettings,
     Membership,
     Service,
+    ShopSubscription,
+    SubscriptionPlan,
 )
 
 
@@ -27,6 +31,35 @@ class Command(BaseCommand):
                 "name": "Barbearia Demo",
                 "phone": "(11) 99999-9999",
                 "address": "Rua Exemplo, 100 — São Paulo",
+            },
+        )
+        plans = {}
+        for code, name, days, trial, active, order in (
+            (SubscriptionPlan.Code.TRIAL_7, "Teste grátis · 7 dias", 7, True, True, 0),
+            (SubscriptionPlan.Code.MONTHS_6, "Plano semestral · 6 meses", 183, False, False, 1),
+            (SubscriptionPlan.Code.YEAR_1, "Plano anual · 1 ano", 365, False, False, 2),
+            (SubscriptionPlan.Code.YEARS_3, "Plano trienal · 3 anos", 1095, False, False, 3),
+        ):
+            plan, _ = SubscriptionPlan.objects.get_or_create(
+                code=code,
+                defaults={
+                    "name": name,
+                    "duration_days": days,
+                    "price": "0.00",
+                    "is_trial": trial,
+                    "is_active": active,
+                    "display_order": order,
+                },
+            )
+            plans[code] = plan
+        PlatformBillingSettings.objects.get_or_create(pk=1)
+        ShopSubscription.objects.get_or_create(
+            barbershop=shop,
+            defaults={
+                "plan": plans[SubscriptionPlan.Code.YEARS_3],
+                "source": ShopSubscription.Source.LICENSE,
+                "starts_at": timezone.now(),
+                "ends_at": timezone.now() + timedelta(days=1095),
             },
         )
         for weekday in range(6):
@@ -74,6 +107,9 @@ class Command(BaseCommand):
                 "price": "45.00",
             },
         )
+        if not corte.is_featured:
+            corte.is_featured = True
+            corte.save(update_fields=["is_featured"])
         Service.objects.get_or_create(
             barbershop=shop,
             name="Barba",
@@ -105,6 +141,46 @@ class Command(BaseCommand):
             customer.password_hash = make_password("ClienteDemo123!")
             customer.loyalty_stamps = 9
             customer.save(update_fields=["password_hash", "loyalty_stamps"])
+        if not LoyaltyStamp.objects.filter(client=customer).exists():
+            stamp_day = timezone.localdate() - timedelta(days=14)
+            while stamp_day.weekday() == 6:
+                stamp_day -= timedelta(days=1)
+            for stamp_number in range(1, 10):
+                stamp_start = timezone.make_aware(
+                    datetime.combine(stamp_day, time(13, 0)),
+                    timezone.get_current_timezone(),
+                )
+                stamped_appointment, _ = Appointment.objects.get_or_create(
+                    barbershop=shop,
+                    client=customer,
+                    starts_at=stamp_start,
+                    defaults={
+                        "service": corte,
+                        "barber": membership,
+                        "ends_at": stamp_start + timedelta(minutes=corte.duration_minutes),
+                        "price_at_booking": corte.price,
+                        "status": Appointment.Status.COMPLETED,
+                        "payment_method": Appointment.PaymentMethod.PIX,
+                        "payment_status": Appointment.PaymentStatus.PAID,
+                        "amount_received": corte.price,
+                        "completed_at": stamp_start + timedelta(minutes=corte.duration_minutes),
+                        "paid_at": stamp_start + timedelta(minutes=corte.duration_minutes),
+                        "rating": 5 if stamp_number == 9 else None,
+                        "review": "Atendimento impecável e corte no estilo que eu queria." if stamp_number == 9 else "",
+                    },
+                )
+                LoyaltyStamp.objects.get_or_create(
+                    client=customer,
+                    appointment=stamped_appointment,
+                    defaults={
+                        "cycle_number": 1,
+                        "stamp_number": stamp_number,
+                        "earned_at": stamped_appointment.completed_at,
+                    },
+                )
+                stamp_day += timedelta(days=1)
+                while stamp_day.weekday() == 6:
+                    stamp_day += timedelta(days=1)
         second_customer, _ = Client.objects.get_or_create(
             barbershop=shop,
             phone="11999990002",

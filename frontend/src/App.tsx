@@ -4,8 +4,11 @@ import BookingPage from "./BookingPage";
 import LoginPage from "./pages/LoginPage";
 import StaffDashboard from "./pages/StaffDashboard";
 import { CustomerDashboard, CustomerLoginPage } from "./pages/CustomerPortal";
+import PlatformDashboard from "./pages/PlatformDashboard";
+import SubscriptionPage from "./pages/SubscriptionPage";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import "./staff.css";
+import "./premium.css";
 
 export default function App() {
   return (
@@ -23,6 +26,8 @@ export default function App() {
         <Route path="/painel/login" element={<LoginPage />} />
         <Route path="/cliente/login" element={<CustomerLoginPage />} />
         <Route path="/cliente/:slug" element={<CustomerDashboard />} />
+        <Route path="/assinatura" element={<SubscriptionPage />} />
+        <Route path="/plataforma" element={<ProtectedRoute><PlatformDashboard /></ProtectedRoute>} />
         <Route
           path="/painel/:slug"
           element={

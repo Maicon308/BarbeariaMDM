@@ -6,8 +6,13 @@ from .models import (
     BarberHour,
     BusinessHour,
     Client,
+    LicenseKey,
     Membership,
+    PlatformBillingSettings,
     Service,
+    ShopSubscription,
+    SubscriptionOrder,
+    SubscriptionPlan,
 )
 
 
@@ -57,3 +62,36 @@ class ClientAdmin(admin.ModelAdmin):
     list_display = ["name", "phone", "barbershop", "created_at"]
     list_filter = ["barbershop"]
     search_fields = ["name", "phone"]
+
+
+@admin.register(SubscriptionPlan)
+class SubscriptionPlanAdmin(admin.ModelAdmin):
+    list_display = ["name", "code", "duration_days", "price", "is_active"]
+    list_editable = ["price", "is_active"]
+    ordering = ["display_order"]
+
+
+@admin.register(ShopSubscription)
+class ShopSubscriptionAdmin(admin.ModelAdmin):
+    list_display = ["barbershop", "plan", "source", "starts_at", "ends_at"]
+    list_filter = ["plan", "source"]
+
+
+@admin.register(LicenseKey)
+class LicenseKeyAdmin(admin.ModelAdmin):
+    list_display = ["key_hint", "plan", "assigned_to", "is_active", "created_at", "activated_at"]
+    list_filter = ["plan", "is_active"]
+    readonly_fields = ["key_digest", "key_hint", "created_at", "activated_at"]
+    exclude = ["key_digest"]
+
+
+@admin.register(SubscriptionOrder)
+class SubscriptionOrderAdmin(admin.ModelAdmin):
+    list_display = ["barbershop", "plan", "amount", "status", "created_at", "paid_at"]
+    list_filter = ["status", "plan"]
+    readonly_fields = ["created_at", "paid_at"]
+
+
+@admin.register(PlatformBillingSettings)
+class PlatformBillingSettingsAdmin(admin.ModelAdmin):
+    list_display = ["pix_recipient", "pix_city", "updated_at"]
