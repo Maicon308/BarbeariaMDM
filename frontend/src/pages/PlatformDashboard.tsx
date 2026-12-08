@@ -5,8 +5,8 @@ import toast from "react-hot-toast";
 import { api } from "../services/api";
 
 type Plan = { id: number; code: string; name: string; duration_days: number; price: string; is_trial: boolean; is_active: boolean };
-type Billing = { pix_key: string; pix_recipient: string; pix_city: string };
-type Order = { id: number; shop: string; slug: string; plan: string; amount: string; status: string; status_display: string; created_at: string };
+type Billing = { pix_key: string; pix_recipient: string; pix_city: string; email_delivery_ready?: boolean };
+type Order = { id: number; shop: string; slug: string; plan: string; amount: string; status: string; status_display: string; created_at: string; email_sent_at: string | null; email_delivery_error: string };
 
 function money(value: string) {
   return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -88,9 +88,19 @@ export default function PlatformDashboard() {
   async function confirmPayment(order: Order) {
     if (!window.confirm(`Confirma que o Pix de ${money(order.amount)} da ${order.shop} foi recebido?`)) return;
     try {
-      const { data } = await api.post<{ license_key: string; shop: string; plan: string; email: string; email_sent: boolean; email_mode: string }>(`/platform/orders/${order.id}/approve/`);
+      const { data } = await api.post<{ license_key: string; shop: string; plan: string; email: string; email_sent: boolean; email_mode: string; email_error: string }>(`/platform/orders/${order.id}/approve/`);
       setNewKey(data.license_key);
-      setMessage(data.email_mode === "console" ? "Modo local: a mensagem foi impressa no terminal da API; configure SMTP para entrega na caixa de entrada." : data.email_sent ? `Pix confirmado - chave enviada para ${data.email}.` : `Pix confirmado, mas o e-mail falhou. Copie a chave e envie para ${data.email}.`);
+      setMessage(data.email_sent ? `Pix confirmado - chave enviada para ${data.email}.` : `Pix confirmado, mas o e-mail não foi entregue para ${data.email}. ${data.email_error || "Configure SMTP e tente novamente."}`);
+      await load();
+    } catch (cause) { toast.error(errorMessage(cause)); }
+  }
+
+  async function resendActivation(order: Order) {
+    if (!window.confirm(`Gerar uma nova chave para ${order.shop}? Se a anterior ainda não foi usada, ela será invalidada.`)) return;
+    try {
+      const { data } = await api.post<{ license_key: string; email: string; email_sent: boolean; email_error: string }>(`/platform/orders/${order.id}/resend/`);
+      setNewKey(data.license_key);
+      setMessage(data.email_sent ? `Nova chave enviada para ${data.email}. A chave anterior foi invalidada.` : `Nova chave criada, mas o e-mail não foi entregue para ${data.email}. ${data.email_error || "Configure SMTP e tente novamente."}`);
       await load();
     } catch (cause) { toast.error(errorMessage(cause)); }
   }
@@ -109,6 +119,7 @@ export default function PlatformDashboard() {
       <div className="platform-content">
         <section className="platform-hero"><div><p className="eyebrow">GESTÃO DE ASSINATURAS</p><h1>Planos, licenças<br />e pagamentos.</h1><p>Configure seus valores, receba Pix manual e libere o acesso com chaves de uso único.</p></div><div className="platform-hero-seal"><Crown size={30} /><span>PAINEL<br />MASTER</span></div></section>
 
+        {!billing.email_delivery_ready && <div className="email-delivery-warning"><strong>O envio para a caixa de entrada n&atilde;o est&aacute; configurado.</strong><span>Configure EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD e DEFAULT_FROM_EMAIL no ambiente do backend. Os c&oacute;digos ficam dispon&iacute;veis aqui para c&oacute;pia at&eacute; o SMTP estar pronto.</span></div>}
         {newKey && <section className="license-reveal"><div><p className="eyebrow">CHAVE EXIBIDA UMA ÚNICA VEZ</p><strong>{newKey}</strong><span>{message}</span></div><button type="button" onClick={() => void copyKey()}><Copy size={15} />Copiar chave</button></section>}
         {!newKey && message && <div className="platform-message">{message}</div>}
 
@@ -130,6 +141,9 @@ export default function PlatformDashboard() {
             {orders.filter((order) => order.status === "pending").length ? orders.filter((order) => order.status === "pending").map((order) => <article className="platform-order" key={order.id}><div><strong>{order.shop}</strong><span>{order.plan} · {order.slug}</span><small>{new Date(order.created_at).toLocaleString("pt-BR")}</small></div><strong>{money(order.amount)}</strong><button type="button" onClick={() => void confirmPayment(order)}>Confirmar Pix e gerar chave</button></article>) : <div className="staff-empty"><WalletCards size={22} /><strong>Nenhum Pix pendente</strong><span>Novos pedidos aparecerão aqui.</span></div>}
           </section>
         </div>
+        <section className="platform-section platform-paid-orders"><div className="platform-section-heading"><div><p className="eyebrow">CHAVES E ENTREGA</p><h2>Pedidos confirmados</h2></div><span>{orders.filter((order) => order.status === "paid").length} confirmados</span></div>
+          {orders.filter((order) => order.status === "paid").length ? orders.filter((order) => order.status === "paid").map((order) => <article className="platform-order paid-platform-order" key={order.id}><div><strong>{order.shop}</strong><span>{order.plan} &middot; {order.slug}</span><small>{order.email_sent_at ? `E-mail enviado em ${new Date(order.email_sent_at).toLocaleString("pt-BR")}` : order.email_delivery_error || "E-mail ainda n&atilde;o enviado"}</small></div><strong>{money(order.amount)}</strong><button type="button" onClick={() => void resendActivation(order)}>Gerar nova chave e reenviar</button></article>) : <div className="staff-empty"><KeyRound size={22} /><strong>Nenhum pagamento confirmado</strong><span>Depois de confirmar o Pix, o envio da chave aparecer&aacute; aqui.</span></div>}
+        </section>
         <footer className="platform-footer">Chaves são armazenadas com segurança e só podem ser ativadas uma vez. Confirme o recebimento antes de liberar uma licença.</footer>
       </div>
     </main>

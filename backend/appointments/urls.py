@@ -23,6 +23,7 @@ from .subscription_views import (
     PlatformBillingSettingsView,
     PlatformLicenseKeysView,
     PlatformOrderApproveView,
+    PlatformOrderResendView,
     PlatformOrdersView,
     PlatformPlanDetailView,
     PlatformPlansView,
@@ -85,5 +86,6 @@ urlpatterns = [
     path("platform/billing/", PlatformBillingSettingsView.as_view(), name="platform-billing"),
     path("platform/orders/", PlatformOrdersView.as_view(), name="platform-orders"),
     path("platform/orders/<int:order_id>/approve/", PlatformOrderApproveView.as_view(), name="platform-order-approve"),
+    path("platform/orders/<int:order_id>/resend/", PlatformOrderResendView.as_view(), name="platform-order-resend"),
     path("platform/license-keys/", PlatformLicenseKeysView.as_view(), name="platform-license-keys"),
 ]

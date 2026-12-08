@@ -109,6 +109,8 @@ class SubscriptionOrder(models.Model):
     amount = models.DecimalField(max_digits=8, decimal_places=2)
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_delivery_error = models.CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

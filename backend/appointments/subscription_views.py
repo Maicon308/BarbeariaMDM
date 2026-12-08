@@ -35,8 +35,48 @@ logger = logging.getLogger(__name__)
 
 
 def hash_license_key(value):
+    normalized = "".join(character for character in value.upper() if character.isalnum())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def legacy_hash_license_key(value):
     normalized = "".join(value.upper().split())
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def email_delivery_ready():
+    return (
+        "smtp.EmailBackend" in settings.EMAIL_BACKEND
+        and bool(settings.EMAIL_HOST)
+        and bool(settings.DEFAULT_FROM_EMAIL)
+    )
+
+
+def send_activation_email(order, owner, code):
+    email_mode = "console" if "console.EmailBackend" in settings.EMAIL_BACKEND else "smtp"
+    try:
+        sent_count = send_mail(
+            subject=f"Sua chave de ativacao - {order.barbershop.name}",
+            message=(
+                f"Ola,\n\n"
+                f"Confirmamos o pagamento do plano {order.plan.name} para {order.barbershop.name}.\n\n"
+                f"Sua chave de ativacao unica e:\n{code}\n\n"
+                "Acesse a tela Assinatura com seu login de responsavel e cole a chave no campo de ativacao. "
+                "Esta chave so pode ser usada uma vez.\n"
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[owner.user.email],
+            fail_silently=False,
+        )
+        email_sent = sent_count == 1 and email_mode == "smtp"
+        if email_sent:
+            return True, email_mode, ""
+        if email_mode == "console":
+            return False, email_mode, "SMTP nao configurado; mensagem impressa no terminal local."
+        return False, email_mode, "O servidor SMTP nao aceitou a mensagem."
+    except Exception:
+        logger.exception("Falha ao enviar chave da assinatura para o pedido %s", order.pk)
+        return False, email_mode, "Falha SMTP; confira a configuracao do servidor de e-mail."
 
 
 def issue_license_key(plan, assigned_to=None, order=None):
@@ -74,6 +114,10 @@ def pix_payload():
         "pix_recipient": settings.pix_recipient if settings else "",
         "pix_city": settings.pix_city if settings else "",
     }
+
+
+def platform_billing_payload():
+    return {**pix_payload(), "email_delivery_ready": email_delivery_ready()}
 
 
 def owner_membership(request, slug):
@@ -199,6 +243,7 @@ class ShopOnboardingView(APIView):
                 "trial_started": False,
                 "order": {"id": order.pk, "status": order.status, "amount": str(order.amount)},
                 "pix": pix_payload(),
+                "email_delivery_ready": email_delivery_ready(),
                 "message": "Faça o Pix e aguarde a confirmação. A chave de ativação será liberada após a conferência.",
             },
             status=status.HTTP_201_CREATED,
@@ -211,9 +256,9 @@ class OwnerSubscriptionView(APIView):
     def get(self, request, slug):
         member = owner_membership(request, slug)
         shop = member.barbershop
-        pending_orders = shop.subscription_orders.select_related("plan").filter(
-            status=SubscriptionOrder.Status.PENDING
-        )
+        shop_orders = shop.subscription_orders.select_related("plan").filter(
+            status__in=[SubscriptionOrder.Status.PENDING, SubscriptionOrder.Status.PAID]
+        )[:10]
         return Response(
             {
                 "subscription": subscription_payload(shop),
@@ -223,15 +268,20 @@ class OwnerSubscriptionView(APIView):
                     for plan in SubscriptionPlan.objects.filter(is_active=True, is_trial=False, price__gt=0)
                 ],
                 "pix": pix_payload(),
+                "email_delivery_ready": email_delivery_ready(),
                 "orders": [
                     {
                         "id": order.pk,
                         "plan": order.plan.name,
                         "amount": str(order.amount),
                         "status": order.get_status_display(),
+                        "status_code": order.status,
                         "created_at": order.created_at,
+                        "paid_at": order.paid_at,
+                        "email_sent_at": order.email_sent_at,
+                        "email_delivery_error": order.email_delivery_error,
                     }
-                    for order in pending_orders
+                    for order in shop_orders
                 ],
             }
         )
@@ -263,7 +313,9 @@ class OwnerSubscriptionView(APIView):
                 "id": order.pk,
                 "plan": plan.name,
                 "amount": str(order.amount),
+                "status": order.status,
                 "pix": pix_payload(),
+                "email_delivery_ready": email_delivery_ready(),
                 "message": "Faça o Pix e envie o comprovante para a administração. Após a conferência, você receberá sua chave de ativação.",
             },
             status=status.HTTP_201_CREATED,
@@ -280,7 +332,9 @@ class OwnerLicenseActivationView(APIView):
             raise ValidationError({"license_key": "Informe a chave de ativação."})
         with transaction.atomic():
             key = LicenseKey.objects.select_for_update().select_related("plan").filter(
-                key_digest=hash_license_key(code), is_active=True, activated_by__isnull=True
+                key_digest__in={hash_license_key(code), legacy_hash_license_key(code)},
+                is_active=True,
+                activated_by__isnull=True,
             ).first()
             if not key or (key.assigned_to_id and key.assigned_to_id != member.barbershop_id):
                 raise AuthenticationFailed("Chave inválida, já utilizada ou vinculada a outra barbearia.")
@@ -352,7 +406,7 @@ class PlatformBillingSettingsView(PlatformAdminMixin, APIView):
     def get(self, request):
         self.check_admin(request)
         settings, _ = PlatformBillingSettings.objects.get_or_create(pk=1)
-        return Response(pix_payload())
+        return Response(platform_billing_payload())
 
     def patch(self, request):
         self.check_admin(request)
@@ -361,7 +415,7 @@ class PlatformBillingSettingsView(PlatformAdminMixin, APIView):
             if field in request.data:
                 setattr(settings, field, str(request.data[field]).strip()[:180])
         settings.save()
-        return Response(pix_payload())
+        return Response(platform_billing_payload())
 
 
 class PlatformOrdersView(PlatformAdminMixin, APIView):
@@ -379,6 +433,8 @@ class PlatformOrdersView(PlatformAdminMixin, APIView):
                     "status": order.status,
                     "status_display": order.get_status_display(),
                     "created_at": order.created_at,
+                    "email_sent_at": order.email_sent_at,
+                    "email_delivery_error": order.email_delivery_error,
                 }
                 for order in orders
             ]
@@ -408,25 +464,10 @@ class PlatformOrderApproveView(PlatformAdminMixin, APIView):
             order.status = SubscriptionOrder.Status.PAID
             order.paid_at = timezone.now()
             order.save(update_fields=["status", "paid_at"])
-        email_sent = False
-        email_mode = "console" if "console.EmailBackend" in settings.EMAIL_BACKEND else "smtp"
-        try:
-            sent_count = send_mail(
-                subject=f"Sua chave de ativacao - {order.barbershop.name}",
-                message=(
-                    f"Ola,\n\n"
-                    f"Confirmamos o pagamento do plano {order.plan.name} para {order.barbershop.name}.\n\n"
-                    f"Sua chave de ativacao unica e:\n{code}\n\n"
-                    "Entre no sistema com o acesso de dono da barbearia, abra Assinatura e informe esta chave. "
-                    "A chave so pode ser usada uma vez.\n"
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[owner.user.email],
-                fail_silently=False,
-            )
-            email_sent = sent_count == 1 and email_mode == "smtp"
-        except Exception:
-            logger.exception("Falha ao enviar chave da assinatura para o pedido %s", order.pk)
+        email_sent, email_mode, email_error = send_activation_email(order, owner, code)
+        order.email_sent_at = timezone.now() if email_sent else None
+        order.email_delivery_error = email_error
+        order.save(update_fields=["email_sent_at", "email_delivery_error"])
         return Response({
             "license_key": code,
             "shop": order.barbershop.name,
@@ -434,6 +475,50 @@ class PlatformOrderApproveView(PlatformAdminMixin, APIView):
             "email": owner.user.email,
             "email_sent": email_sent,
             "email_mode": email_mode,
+            "email_error": email_error,
+        })
+
+
+class PlatformOrderResendView(PlatformAdminMixin, APIView):
+    def post(self, request, order_id):
+        self.check_admin(request)
+        with transaction.atomic():
+            order = get_object_or_404(
+                SubscriptionOrder.objects.select_for_update().select_related("plan", "barbershop"),
+                pk=order_id,
+            )
+            if order.status != SubscriptionOrder.Status.PAID:
+                raise ValidationError({"detail": "Confirme o pagamento antes de reenviar a chave."})
+            owner = order.barbershop.memberships.select_related("user").filter(
+                role=Membership.Role.OWNER, is_active=True
+            ).first()
+            if not owner or not owner.user.email:
+                raise ValidationError({"detail": "Cadastre um e-mail valido para o responsavel."})
+            try:
+                validate_email(owner.user.email)
+            except DjangoValidationError as error:
+                raise ValidationError({"detail": "O e-mail do responsavel e invalido."}) from error
+            previous_key = LicenseKey.objects.select_for_update().filter(order=order).first()
+            if previous_key and previous_key.activated_by_id:
+                raise ValidationError({"detail": "Esta chave ja foi ativada. O plano ja esta liberado."})
+            if previous_key:
+                previous_key.is_active = False
+                previous_key.order = None
+                previous_key.save(update_fields=["is_active", "order"])
+            code = issue_license_key(order.plan, assigned_to=order.barbershop, order=order)
+
+        email_sent, email_mode, email_error = send_activation_email(order, owner, code)
+        order.email_sent_at = timezone.now() if email_sent else None
+        order.email_delivery_error = email_error
+        order.save(update_fields=["email_sent_at", "email_delivery_error"])
+        return Response({
+            "license_key": code,
+            "shop": order.barbershop.name,
+            "plan": order.plan.name,
+            "email": owner.user.email,
+            "email_sent": email_sent,
+            "email_mode": email_mode,
+            "email_error": email_error,
         })
 
 
