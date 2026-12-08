@@ -67,7 +67,7 @@ export default function LoginPage() {
               autoComplete="organization"
               value={shopSlug}
               onChange={(event) => setShopSlug(event.target.value)}
-              placeholder="ex.: barbearia-demo"
+              placeholder="ex.: barbearia-mdm"
             />
           </label>
           <label className="field">

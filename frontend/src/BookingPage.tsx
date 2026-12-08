@@ -11,13 +11,14 @@ import {
   Clock3,
   Crown,
   Gift,
+  Menu,
   MapPin,
   Quote,
   Scissors,
-  ShieldCheck,
   Sparkles,
   Star,
   UserRound,
+  X,
 } from "lucide-react";
 import { publicApi, WS_BASE_URL } from "./services/api";
 
@@ -119,7 +120,7 @@ async function request<T>(path: string, config?: AxiosRequestConfig): Promise<T>
 export default function BookingPage() {
   const routeParams = useParams<{ slug?: string }>();
   const navigate = useNavigate();
-  const shopSlug = routeParams.slug || new URLSearchParams(window.location.search).get("barbearia") || "barbearia-demo";
+  const shopSlug = routeParams.slug || new URLSearchParams(window.location.search).get("barbearia") || "barbearia-mdm";
   const shopPath = `/public/shops/${encodeURIComponent(shopSlug)}`;
   const [shop, setShop] = useState<Shop | null>(null);
   const [serviceId, setServiceId] = useState<number | null>(null);
@@ -136,6 +137,7 @@ export default function BookingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const selectedService = useMemo(
     () => shop?.services.find((service) => service.id === serviceId) || null,
@@ -280,52 +282,79 @@ export default function BookingPage() {
 
   return (
     <div className="app-shell">
-      <header className="topbar" id="top">
-        <a className="brand" href="/" aria-label="Página inicial">
-          <span className="brand-mark"><Scissors size={21} /></span>
-          <span className="brand-name">{shop.name}<small>BARBEARIA</small></span>
-        </a>
-        <nav className="landing-nav" aria-label="Navegação principal"><a href="#servicos">Serviços</a><a href="#barbeiros">Barbeiros</a><a href="#fidelidade">Fidelidade</a></nav>
-        <div className="topbar-actions">
-          <a className="client-login-link" href={`/cliente/login?barbearia=${encodeURIComponent(shop.slug)}`}>Área do cliente</a>
-          <span className="topbar-note"><ShieldCheck size={15} /> Agendamento seguro</span>
+      <header className="pro-header" id="top">
+        <div className="pro-header-inner">
+          <a className="pro-brand" href={`/?barbearia=${encodeURIComponent(shop.slug)}`} aria-label={`${shop.name} — página inicial`}>
+            <span className="pro-brand-mark"><Scissors size={21} /></span>
+            <span className="pro-brand-type"><strong>{shop.name}</strong><small>BARBEARIA</small></span>
+          </a>
+          <nav className="pro-nav" aria-label="Navegação principal">
+            <a href="#servicos">Serviços</a>
+            <a href="#barbeiros">Nossa equipe</a>
+            <a href="#fidelidade">Fidelidade</a>
+          </nav>
+          <div className="pro-header-actions">
+            <a className="pro-client-link" href={`/cliente/login?barbearia=${encodeURIComponent(shop.slug)}`}><UserRound size={16} /> Área do cliente</a>
+            <a className="pro-book-link" href="#agendar">Agendar horário <ArrowRight size={15} /></a>
+          </div>
+          <button className="pro-menu-toggle" type="button" aria-label={menuOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
+            {menuOpen ? <X size={22} /> : <Menu size={22} />}
+          </button>
         </div>
+        {menuOpen && <nav className="pro-mobile-menu" aria-label="Navegação móvel">
+          <a href="#servicos" onClick={() => setMenuOpen(false)}>Serviços</a>
+          <a href="#barbeiros" onClick={() => setMenuOpen(false)}>Nossa equipe</a>
+          <a href="#fidelidade" onClick={() => setMenuOpen(false)}>Fidelidade</a>
+          <a href="#agendar" onClick={() => setMenuOpen(false)}>Agendar horário</a>
+          <a href={`/cliente/login?barbearia=${encodeURIComponent(shop.slug)}`}>Área do cliente</a>
+        </nav>}
       </header>
 
-      <section className="landing-hero">
-        <div className="landing-hero-copy">
-          <p className="landing-kicker"><span /> EXPERIÊNCIA PREMIUM · {shop.name.toUpperCase()}</p>
-          <h1>Seu estilo.<br /><em>Sua assinatura.</em></h1>
-          <p className="landing-hero-description">Mais que um corte, um momento para você. Atendimento preciso, ambiente exclusivo e o cuidado de quem entende de estilo.</p>
-          <div className="landing-hero-actions"><a className="landing-primary" href="#agendar">Reservar meu horário <ArrowRight size={17} /></a><a className="landing-secondary" href="#servicos">Conhecer serviços</a></div>
-          <div className="landing-proof"><div className="landing-proof-stars">{Array.from({ length: 5 }, (_, index) => <Star size={14} fill="currentColor" key={index} />)}</div><strong>{shop.rating_average ? `${shop.rating_average.toFixed(1)} / 5` : "Experiência de excelência"}</strong><span>{shop.rating_average ? `· ${reviews.length} avaliações` : "· Atendimento feito para você"}</span></div>
-          <div className="landing-location"><MapPin size={15} /><span>{shop.address || "Um espaço feito para cuidar de você"}</span><i /> <Clock3 size={15} /><span>Seg–Sáb · 09h–19h</span></div>
+      <section className="pro-hero">
+        <div className="pro-hero-copy">
+          <p className="pro-eyebrow"><span /> CORTE · BARBA · ESTILO</p>
+          <h1>O seu corte.<br /><em>Do seu jeito.</em></h1>
+          <p className="pro-hero-description">Técnica apurada, conversa boa e atenção em cada detalhe. Escolha seu profissional e reserve o horário que funciona para você.</p>
+          <div className="pro-hero-actions">
+            <a className="pro-primary-button" href="#agendar">Agendar agora <ArrowRight size={17} /></a>
+            <a className="pro-secondary-link" href="#servicos">Conhecer serviços</a>
+          </div>
+          <div className="pro-proof-row">
+            {shop.rating_average ? <span className="pro-rating"><Star size={15} fill="currentColor" /> {shop.rating_average.toFixed(1)} <small>({reviews.length} avaliações)</small></span> : <span className="pro-rating-note">Atendimento com hora marcada</span>}
+            <i />
+            <span>{barbers.length} {barbers.length === 1 ? "profissional" : "profissionais"}</span>
+            <i />
+            <span>{shop.services.length} serviços</span>
+          </div>
+          {shop.address && <p className="pro-address"><MapPin size={15} /> {shop.address}</p>}
         </div>
-        <div className="landing-hero-art" aria-label="Ilustração de um barbeiro em uma barbearia sofisticada">
-          <div className="landing-art-glow" />
-          <div className="landing-art-frame"><div className="landing-art-noise" /><svg className="barber-portrait" viewBox="0 0 420 520" role="img" aria-hidden="true"><defs><linearGradient id="portraitCoat" x1="0" x2="1"><stop stopColor="#090909"/><stop offset=".45" stopColor="#28221a"/><stop offset="1" stopColor="#090909"/></linearGradient><linearGradient id="portraitSkin" x1="0" x2="1"><stop stopColor="#805337"/><stop offset=".55" stopColor="#c08d63"/><stop offset="1" stopColor="#513b2b"/></linearGradient><linearGradient id="portraitGold" x1="0" x2="1"><stop stopColor="#9b702d"/><stop offset=".5" stopColor="#f2c76d"/><stop offset="1" stopColor="#6d4717"/></linearGradient></defs><path d="M40 500c13-116 73-183 170-183s157 67 170 183H40Z" fill="url(#portraitCoat)"/><path d="M116 161c0-76 38-126 94-126 57 0 94 50 94 126v43c0 64-43 112-94 112-52 0-94-48-94-112v-43Z" fill="url(#portraitSkin)"/><path d="M103 173c-15-84 21-148 91-159 74-12 125 34 128 111 1 28-7 53-19 74-2-46-15-77-40-96-29 29-80 45-147 42-2 31 1 56 9 78-18-12-22-31-22-50Z" fill="#11100e"/><path d="M158 242c16 13 37 19 57 19 21 0 42-6 57-19-5 42-27 66-57 66-30 0-52-24-57-66Z" fill="#39281e"/><path d="M151 194c16-10 34-12 51-5M222 189c17-7 36-5 51 5" fill="none" stroke="#211a15" strokeWidth="8" strokeLinecap="round"/><path d="M178 218h2m62 0h2" stroke="#171311" strokeWidth="9" strokeLinecap="round"/><path d="M143 324l67 90 67-90" fill="none" stroke="url(#portraitGold)" strokeWidth="4" opacity=".7"/><path d="M107 499c15-75 43-121 103-143l-44 143m147 0c-15-75-43-121-103-143l44 143" fill="#151411"/><path d="M84 439h252M70 466h280" stroke="url(#portraitGold)" strokeWidth="2" opacity=".42"/></svg><div className="landing-art-caption"><span>01 / {shop.services.length.toString().padStart(2,"0")}</span><strong>O ritual do bom corte</strong></div></div>
-          {featuredService && <div className="landing-feature-card"><span><Crown size={14} /> SERVIÇO EM DESTAQUE</span><strong>{featuredService.name}</strong><small>{featuredService.duration_minutes} min · {money(featuredService.price)}</small></div>}
-          <div className="landing-roundel"><Scissors size={25} /><span>EST. 2024</span></div>
-        </div>
-        <div className="landing-hero-index"><span>SCROLL PARA DESCOBRIR</span><i /></div>
+        <figure className="pro-hero-media">
+          <img src="/images/barber-hero.jpg" alt="Barbeiro trabalhando em um corte de cabelo em uma barbearia" fetchPriority="high" />
+          <div className="pro-hero-shade" />
+          <figcaption className="pro-photo-caption">
+            <span>O RITUAL DO BOM CORTE</span>
+            <strong>Precisão em cada detalhe.</strong>
+          </figcaption>
+          {featuredService && <div className="pro-featured-service"><span>DESTAQUE DA CASA</span><strong>{featuredService.name}</strong><small>{featuredService.duration_minutes} min <i /> {money(featuredService.price)}</small></div>}
+          <a className="pro-photo-credit" href="https://unsplash.com/photos/a-man-cutting-another-mans-hair-in-a-salon-JsiH9gv73n0" target="_blank" rel="noreferrer">Foto: Kawê Rodrigues / Unsplash</a>
+        </figure>
+        <div className="pro-hero-bottom"><span>01</span><i /><span>AGENDAMENTO ONLINE</span></div>
       </section>
 
-      <section className="landing-ribbon"><span>PRECISÃO</span><i>✦</i><span>ESTILO</span><i>✦</i><span>EXPERIÊNCIA</span><i>✦</i><span>CONFIANÇA</span><i>✦</i><span>PRECISÃO</span></section>
+      <section className="pro-benefits" aria-label="Vantagens">
+        <div><span>01</span><strong>Horário reservado</strong><small>Escolha a data e o profissional.</small></div>
+        <div><span>02</span><strong>Atendimento pessoal</strong><small>Um corte pensado para você.</small></div>
+        <div><span>03</span><strong>Fidelidade de verdade</strong><small>Complete 10 cortes e ganhe o próximo.</small></div>
+      </section>
 
       <main className="booking-layout" id="agendar">
         <section className="intro">
-          <div className="eyebrow"><Sparkles size={14} /> CUIDADO NOS DETALHES</div>
-          <h1>Seu próximo<br /><em>bom corte</em> começa aqui.</h1>
-          <p>Escolha o serviço e o melhor horário. A gente cuida do resto.</p>
+          <div className="eyebrow"><Sparkles size={14} /> RESERVA DIRETA</div>
+          <h1>Seu horário,<br /><em>do seu jeito.</em></h1>
+          <p>Escolha o serviço, o profissional e o horário. Sua reserva fica confirmada na hora.</p>
           <div className="shop-meta">
             {shop.address && <span><MapPin size={16} />{shop.address}</span>}
-            <span><Clock3 size={16} />Horários disponíveis em tempo real</span>
-          </div>
-          <div className="intro-rule" />
-          <div className="quote">
-            <span className="quote-mark">“</span>
-            <p>Estilo não é o que você veste.<br />É como você se sente.</p>
-            <span className="quote-caption">MARQUE SEU MOMENTO</span>
+            <span><Clock3 size={16} />Horários atualizados em tempo real</span>
           </div>
         </section>
 
@@ -425,13 +454,51 @@ export default function BookingPage() {
         </section>
       </main>
       <section className="landing-services" id="servicos">
-        <div className="landing-section-heading"><div><p className="eyebrow"><Scissors size={14} /> NOSSO MENU</p><h2>O cuidado está<br /><em>em cada detalhe.</em></h2></div><p>Serviços feitos para realçar o que você tem de melhor. Escolha seu ritual e reserve seu momento.</p></div>
-        <div className="landing-service-grid">{shop.services.map((service, index) => <article className={`landing-service-card ${service.is_featured ? "featured" : ""}`} key={service.id}><div className="service-card-top"><span>0{index + 1} / SERVIÇO</span>{service.is_featured && <span className="featured-tag"><Crown size={12} /> FAVORITO</span>}</div><div className="landing-service-icon"><Scissors size={21} /></div><h3>{service.name}</h3><p>{service.description || "Técnica refinada e acabamento impecável para o seu estilo."}</p><div className="landing-service-meta"><span><Clock3 size={14} />{service.duration_minutes} min</span><strong>{money(service.price)}</strong></div><a href="#agendar">Agendar este serviço <ArrowRight size={14} /></a></article>)}</div>
+        <div className="landing-section-heading">
+          <div><p className="eyebrow"><Scissors size={14} /> SERVIÇOS</p><h2>Um bom corte<br /><em>começa na escolha.</em></h2></div>
+          <p>Veja os serviços disponíveis, compare o tempo de atendimento e escolha o cuidado que combina com seu estilo.</p>
+        </div>
+        <div className="landing-service-grid">
+          {shop.services.map((service, index) => <article className={`landing-service-card ${service.is_featured ? "featured" : ""}`} key={service.id}>
+            <div className="service-card-top"><span>0{index + 1} / {service.duration_minutes} MIN</span>{service.is_featured && <span className="featured-tag"><Star size={12} fill="currentColor" /> DESTAQUE</span>}</div>
+            <div className="landing-service-icon"><Scissors size={21} /></div>
+            <h3>{service.name}</h3>
+            <p>{service.description || `Atendimento profissional de ${service.duration_minutes} minutos.`}</p>
+            <div className="landing-service-meta"><span><Clock3 size={14} />{service.duration_minutes} min</span><strong>{money(service.price)}</strong></div>
+            <a href="#agendar">Escolher este serviço <ArrowRight size={14} /></a>
+          </article>)}
+          {!shop.services.length && <p className="landing-empty-team">Os serviços estarão disponíveis em breve.</p>}
+        </div>
       </section>
-      <section className="landing-team" id="barbeiros"><div className="landing-section-heading"><div><p className="eyebrow"><UserRound size={14} /> QUEM CUIDA DO SEU ESTILO</p><h2>Mãos experientes.<br /><em>Resultado pessoal.</em></h2></div><p>Profissionais atentos aos detalhes, à conversa e ao corte que combina com você.</p></div><div className="landing-team-grid">{barbers.map((barber,index)=><article className="landing-barber-card" key={barber.id}><div className="landing-barber-portrait"><span>0{index+1}</span><UserRound size={46}/></div><h3>{barber.name}</h3><p>BARBEIRO · ESPECIALISTA EM ESTILO</p><div className="barber-rating">{Array.from({length:5},(_,star)=><Star size={13} key={star} fill={barber.rating_average && star < Math.round(barber.rating_average) ? "currentColor" : "none"}/>) }<span>{barber.rating_average ? `${barber.rating_average} · ${barber.rating_count} avaliações` : "Novo por aqui"}</span></div></article>)}{!barbers.length&&<p className="landing-empty-team">Nosso time está preparando os próximos horários para você.</p>}</div></section>
+      <section className="craft-section">
+        <div className="craft-photo">
+          <img src="/images/barber-detail.jpg" alt="Detalhe do acabamento de um corte masculino feito com máquina" loading="lazy" />
+          <a href="https://unsplash.com/photos/a-man-getting-his-hair-cut-by-a-hair-stylist-PDDvMlScofU" target="_blank" rel="noreferrer">Foto: Redd Francisco / Unsplash</a>
+        </div>
+        <div className="craft-copy">
+          <p className="eyebrow">TÉCNICA NO DETALHE</p>
+          <h2>Acabamento preciso.<br /><em>Estilo que permanece.</em></h2>
+          <p>Cada atendimento começa entendendo o que você quer. O profissional ajusta o corte ao seu estilo e cuida do acabamento até o último detalhe.</p>
+          <a className="craft-link" href="#agendar">Escolher um horário <ArrowRight size={16} /></a>
+        </div>
+      </section>
+      <section className="landing-team" id="barbeiros">
+        <div className="landing-section-heading">
+          <div><p className="eyebrow"><UserRound size={14} /> NOSSA EQUIPE</p><h2>Quem cuida<br /><em>do seu estilo.</em></h2></div>
+          <p>Escolha o profissional que vai atender você. As avaliações são feitas por clientes após cada serviço.</p>
+        </div>
+        <div className="landing-team-grid">
+          {barbers.map((barber, index) => <article className="landing-barber-card" key={barber.id}>
+            <div className="pro-barber-card-head"><span className="pro-barber-initials">{barber.name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><div><small>PROFISSIONAL</small><h3>{barber.name}</h3></div><span className="pro-barber-index">0{index + 1}</span></div>
+            <div className="pro-barber-rating">{barber.rating_average ? <><span>{Array.from({ length: 5 }, (_, star) => <Star size={13} key={star} fill={star < Math.round(barber.rating_average as number) ? "currentColor" : "none"} />)}</span><strong>{barber.rating_average.toFixed(1)}</strong><small>({barber.rating_count} avaliações)</small></> : <span className="pro-no-rating">Avaliações após o atendimento</span>}</div>
+            <a href="#agendar">Ver horários <ArrowRight size={14} /></a>
+          </article>)}
+          {!barbers.length && <p className="landing-empty-team">A equipe estará disponível para agendamento em breve.</p>}
+        </div>
+      </section>
       <section className="landing-loyalty" id="fidelidade"><div className="loyalty-promo-copy"><p className="eyebrow"><Gift size={14}/> SEU ESTILO MERECE RECOMPENSA</p><h2>10 cortes.<br /><em>O próximo é nosso.</em></h2><p>A cada atendimento concluído e pago, seu cartão ganha uma marca. Completou 10? Seu próximo corte é por nossa conta.</p><a href={`/cliente/login?barbearia=${encodeURIComponent(shop.slug)}`}>Acompanhar meu cartão <ArrowRight size={15}/></a></div><div className="landing-loyalty-card"><div><span>CARTÃO FIDELIDADE</span><Gift size={18}/></div><div className="landing-loyalty-stamps">{Array.from({length:10},(_,index)=><span key={index}>{index===9?<Crown size={14}/>:String(index+1).padStart(2,"0")}</span>)}</div><strong>Seu próximo corte, por nossa conta.</strong></div></section>
-      {reviews.length > 0 && <section className="landing-reviews"><div className="landing-section-heading"><div><p className="eyebrow"><Award size={14}/> A EXPERIÊNCIA DE QUEM JÁ VEIO</p><h2>Palavra de cliente.</h2></div><div className="landing-review-average"><strong>★ {shop.rating_average?.toFixed(1)}</strong><span>avaliação média</span></div></div><div className="landing-review-grid">{reviews.slice(0,3).map((review,index)=><article className="landing-review-card" key={`${review.completed_at}-${index}`}><Quote size={19}/><p>{review.review || "Atendimento excelente, ambiente impecável e resultado do jeito que eu queria."}</p><div>{Array.from({length:review.rating},(_,star)=><Star size={12} fill="currentColor" key={star}/>)}</div><strong>{review.barber}</strong><span>{review.service}</span></article>)}</div></section>}
-      <footer className="landing-footer"><a className="brand" href="#top"><span className="brand-mark"><Scissors size={20}/></span><span className="brand-name">{shop.name}<small>BARBEARIA</small></span></a><span>© {new Date().getFullYear()} {shop.name}. Feito para cuidar bem de você.</span><a href={`/painel/login?barbearia=${encodeURIComponent(shop.slug)}`}>Área da equipe</a></footer>
+      {reviews.length > 0 && <section className="landing-reviews"><div className="landing-section-heading"><div><p className="eyebrow"><Award size={14}/> A EXPERIÊNCIA DE QUEM JÁ VEIO</p><h2>Palavra de cliente.</h2></div><div className="landing-review-average"><strong>★ {shop.rating_average?.toFixed(1)}</strong><span>avaliação média</span></div></div><div className="landing-review-grid">{reviews.slice(0,3).map((review,index)=><article className="landing-review-card" key={`${review.completed_at}-${index}`}><Quote size={19}/><p>{review.review || "Cliente avaliou este atendimento."}</p><div>{Array.from({length:review.rating},(_,star)=><Star size={12} fill="currentColor" key={star}/>)}</div><strong>{review.barber}</strong><span>{review.service}</span></article>)}</div></section>}
+      <footer className="landing-footer"><a className="pro-brand" href={`/?barbearia=${encodeURIComponent(shop.slug)}`}><span className="pro-brand-mark"><Scissors size={19} /></span><span className="pro-brand-type"><strong>{shop.name}</strong><small>BARBEARIA</small></span></a><span>© {new Date().getFullYear()} {shop.name}. Todos os direitos reservados.</span><a href={`/painel/login?barbearia=${encodeURIComponent(shop.slug)}`}>Acesso da equipe</a></footer>
     </div>
   );
 }

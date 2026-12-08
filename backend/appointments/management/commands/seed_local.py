@@ -26,11 +26,11 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         user_model = get_user_model()
         shop, _ = Barbershop.objects.get_or_create(
-            slug="barbearia-demo",
+            slug="barbearia-mdm",
             defaults={
-                "name": "Barbearia Demo",
+                "name": "Barbearia MDM",
                 "phone": "(11) 99999-9999",
-                "address": "Rua Exemplo, 100 — São Paulo",
+                "address": "",
             },
         )
         plans = {}
@@ -73,10 +73,10 @@ class Command(BaseCommand):
                 },
             )
         user, _ = user_model.objects.get_or_create(
-            username="barbeiro.demo",
+            username="rafael.mdm",
             defaults={
                 "first_name": "Rafael",
-                "last_name": "Barbeiro",
+                "last_name": "",
                 "is_active": True,
             },
         )
@@ -86,7 +86,7 @@ class Command(BaseCommand):
             defaults={"role": Membership.Role.BARBER, "is_active": True},
         )
         if not user.has_usable_password():
-            user.set_password("BarbeiroDemo123!")
+            user.set_password("RafaelMdm123!")
             user.save(update_fields=["password"])
         for weekday in range(6):
             BarberHour.objects.update_or_create(
@@ -120,11 +120,11 @@ class Command(BaseCommand):
             },
         )
         admin_user, created = user_model.objects.get_or_create(
-            username="admin.demo",
+            username="admin.mdm",
             defaults={"first_name": "Maicon", "last_name": "Administrador", "is_active": True},
         )
         if created or not admin_user.has_usable_password():
-            admin_user.set_password("AdminDemo123!")
+            admin_user.set_password("AdminMdm123!")
             admin_user.save(update_fields=["password"])
         Membership.objects.update_or_create(
             barbershop=shop,
@@ -138,7 +138,7 @@ class Command(BaseCommand):
             defaults={"name": "Lucas Almeida", "loyalty_stamps": 9},
         )
         if created or not customer.password_hash:
-            customer.password_hash = make_password("ClienteDemo123!")
+            customer.password_hash = make_password("ClienteMdm123!")
             customer.loyalty_stamps = 9
             customer.save(update_fields=["password_hash", "loyalty_stamps"])
         if not LoyaltyStamp.objects.filter(client=customer).exists():
@@ -165,8 +165,6 @@ class Command(BaseCommand):
                         "amount_received": corte.price,
                         "completed_at": stamp_start + timedelta(minutes=corte.duration_minutes),
                         "paid_at": stamp_start + timedelta(minutes=corte.duration_minutes),
-                        "rating": 5 if stamp_number == 9 else None,
-                        "review": "Atendimento impecável e corte no estilo que eu queria." if stamp_number == 9 else "",
                     },
                 )
                 LoyaltyStamp.objects.get_or_create(
@@ -245,7 +243,7 @@ class Command(BaseCommand):
             },
         )
         if created:
-            self.stdout.write("Acesso admin: admin.demo / AdminDemo123!")
-            self.stdout.write("Acesso barbeiro: barbeiro.demo / BarbeiroDemo123!")
-            self.stdout.write("Acesso cliente: (11) 99999-0001 / ClienteDemo123!")
-        self.stdout.write(self.style.SUCCESS("Dados de demonstração criados."))
+            self.stdout.write("Acesso admin: admin.mdm / AdminMdm123!")
+            self.stdout.write("Acesso barbeiro: rafael.mdm / RafaelMdm123!")
+            self.stdout.write("Acesso cliente: (11) 99999-0001 / ClienteMdm123!")
+        self.stdout.write(self.style.SUCCESS("Ambiente local configurado."))

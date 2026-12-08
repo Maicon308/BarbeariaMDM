@@ -17,7 +17,7 @@ Sistema independente de agendamento e operação de barbearias. O frontend usa R
 - Cartão fidelidade: a cada 10 atendimentos pagos, o cliente recebe um corte grátis para resgatar.
 - Área do cliente com próximos horários, histórico de serviços, barbeiro, pagamento e progresso da fidelidade.
 - Atualização em tempo real da disponibilidade e da agenda quando uma reserva ou mudança de estado é feita.
-- Dados de demonstração fictícios para testar o agendamento.
+- Dados fictícios locais para testar o agendamento.
 
 O painel registra a forma de pagamento informada pela equipe; ele não confirma Pix automaticamente nem processa pagamentos com cartão. Estoque e notificações por WhatsApp/SMS ainda não estão implementados. O acesso do cliente usa senha, sem verificação por SMS nesta versão.
 
@@ -31,7 +31,9 @@ O painel registra a forma de pagamento informada pela equipe; ele não confirma 
 - Pagamento de assinatura via Pix manual: a administração confere o pagamento e libera uma chave de ativação de uso único. O dono informa a chave no sistema para liberar o plano. O sistema não confirma Pix automaticamente.
 - O painel do dono mostra o contador de expiração somente nos últimos 7 dias de um plano pago. Quando o acesso expira, a barbearia é direcionada à tela de renovação.
 
-Na demonstração, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure preços e os dados Pix em `http://localhost:3000/plataforma`. Os planos pagos vêm desativados até que um preço seja definido. As credenciais administrativas criadas localmente não são adicionadas ao repositório.
+No ambiente local, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure preços e os dados Pix em `http://localhost:3000/plataforma`. Os planos pagos vêm desativados até que um preço seja definido. As credenciais administrativas criadas localmente não são adicionadas ao repositório.
+
+As fotos locais da vitrine são de [Kawê Rodrigues](https://unsplash.com/photos/a-man-cutting-another-mans-hair-in-a-salon-JsiH9gv73n0) e [Redd Francisco](https://unsplash.com/photos/a-man-getting-his-hair-cut-by-a-hair-stylist-PDDvMlScofU), com crédito também exibido na página. Ambas são disponibilizadas sob a [licença Unsplash](https://unsplash.com/license).
 
 ## Rodar localmente com Docker
 
@@ -42,9 +44,9 @@ Na demonstração, o acesso à plataforma é liberado ao usuário marcado como s
 5. Acesse a interface em `http://localhost:8080/`.
 6. A equipe entra em `http://localhost:8080/painel/login` com o usuário Django e o slug da barbearia.
 
-Para experimentar dados fictícios, execute `docker compose exec backend python manage.py seed_demo`. A reserva demo ficará disponível em `http://localhost:8080/barbearia/barbearia-demo` ou `http://localhost:8080/?barbearia=barbearia-demo`. O painel demo fica em `http://localhost:8080/painel/login?barbearia=barbearia-demo`, e a área do cliente em `http://localhost:8080/cliente/login?barbearia=barbearia-demo`.
+Para preparar dados locais fictícios, execute `docker compose exec backend python manage.py seed_local`. A Barbearia MDM ficará disponível em `http://localhost:8080/barbearia/barbearia-mdm` ou `http://localhost:8080/?barbearia=barbearia-mdm`. O painel fica em `http://localhost:8080/painel/login?barbearia=barbearia-mdm`, e a área do cliente em `http://localhost:8080/cliente/login?barbearia=barbearia-mdm`.
 
-No ambiente de demonstração local, use `admin.demo` / `AdminDemo123!` para o administrador, `barbeiro.demo` / `BarbeiroDemo123!` para o barbeiro e o telefone `(11) 99999-0001` / `ClienteDemo123!` para o cliente. Essas credenciais são somente para demonstração.
+No ambiente local, use `admin.mdm` / `AdminMdm123!` para o administrador, `rafael.mdm` / `RafaelMdm123!` para o barbeiro e o telefone `(11) 99999-0001` / `ClienteMdm123!` para o cliente. Essas credenciais são apenas para uso local.
 
 Health check da API: `http://localhost:8000/api/health/`.
 
@@ -58,7 +60,7 @@ python -m venv .venv
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py collectstatic --noinput
-python manage.py seed_demo
+python manage.py seed_local
 python manage.py runserver
 ```
 

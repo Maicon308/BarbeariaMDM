@@ -85,7 +85,7 @@ export function CustomerLoginPage() {
 
   return (
     <main className="login-screen min-h-screen">
-      <Link className="login-back" to="/?barbearia=barbearia-demo">Voltar ao agendamento</Link>
+      <Link className="login-back" to="/?barbearia=barbearia-mdm">Voltar ao agendamento</Link>
       <section className="login-card">
         <span className="login-mark"><UserRound size={22} /></span>
         <p className="eyebrow">ÁREA DO CLIENTE</p>
@@ -93,7 +93,7 @@ export function CustomerLoginPage() {
         <p className="login-description">Veja seus próximos horários, histórico e progresso no cartão fidelidade.</p>
         <form className="login-form" onSubmit={signIn}>
           <label className="field">Identificador da barbearia
-            <input required autoCapitalize="none" value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="barbearia-demo" />
+            <input required autoCapitalize="none" value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="barbearia-mdm" />
           </label>
           <label className="field">WhatsApp
             <input required type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="(11) 99999-9999" />
