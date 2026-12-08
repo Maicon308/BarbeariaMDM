@@ -156,7 +156,10 @@ class PublicAppointmentSerializer(serializers.Serializer):
             barbershop=barbershop, phone=attrs["phone"]
         ).first()
         if existing_client and existing_client.password_hash:
-            if not password or not check_password(password, existing_client.password_hash):
+            authenticated_client = self.context.get("authenticated_client")
+            if existing_client.pk != getattr(authenticated_client, "pk", None) and (
+                not password or not check_password(password, existing_client.password_hash)
+            ):
                 raise serializers.ValidationError(
                     {"customer_password": "Informe a senha da sua conta de cliente."}
                 )

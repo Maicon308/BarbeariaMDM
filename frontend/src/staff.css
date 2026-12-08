@@ -209,6 +209,29 @@
 .portal-brand small { display: block; margin-top: 4px; color: #c69b5a; font-size: 8px; font-weight: 700; letter-spacing: 2px; }
 .customer-content { max-width: 980px; }
 .customer-book-link { text-decoration: none; }
+.customer-booking-panel { margin: 18px 0; border: 1px solid #5f4b2d; background: radial-gradient(ellipse at 92% 0%, #c69b5a12, transparent 45%), #191916; }
+.customer-booking-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px; border-bottom: 1px solid #302f2b; }
+.customer-booking-heading .eyebrow { display: flex; align-items: center; gap: 7px; margin: 0; color: #c9a66c; font-size: 8px; letter-spacing: .16em; }
+.customer-booking-heading h2 { margin: 8px 0 5px; color: #f3f0e9; font: 500 23px Georgia,serif; }
+.customer-booking-heading p:last-child { margin: 0; color: #99958b; font-size: 10px; }
+.customer-booking-close { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #403d35; background: transparent; color: #aaa69d; cursor: pointer; }
+.customer-booking-form { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(210px,.9fr); gap: 18px; padding: 20px; }
+.customer-booking-label { display: block; margin: 0 0 10px; color: #d5d0c5; font-size: 10px; font-weight: 600; }
+.customer-booking-services { display: grid; align-content: start; gap: 7px; }
+.customer-booking-services .customer-booking-label { margin-bottom: 3px; }
+.customer-service-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 10px 12px; border: 1px solid #393833; background: #141412; color: #d5d0c5; text-align: left; cursor: pointer; }
+.customer-service-choice span { display: grid; gap: 5px; }
+.customer-service-choice small { color: #8f8b82; font-size: 9px; }
+.customer-service-choice > strong { color: #dfbd83; font-size: 11px; }
+.customer-service-choice.selected { border-color: #b18a4d; background: #211d16; }
+.customer-booking-date input { width: 100%; height: 40px; border: 1px solid #393833; background: #141412; padding: 0 10px; color: #eeeae2; color-scheme: dark; font: inherit; font-size: 11px; }
+.customer-booking-times { grid-column: 1 / -1; }
+.customer-slot-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(105px,1fr)); gap: 7px; }
+.customer-slot { display: grid; gap: 4px; padding: 10px 8px; border: 1px solid #393833; background: #141412; color: #dfbd83; cursor: pointer; }
+.customer-slot small { overflow: hidden; color: #969188; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.customer-slot.selected { border-color: #c69b5a; background: #2a2419; }
+.customer-booking-submit { grid-column: 1 / -1; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #c69b5a; background: #c69b5a; color: #17140f; font-size: 10px; font-weight: 700; cursor: pointer; }
+.customer-booking-submit:disabled { opacity: .5; cursor: default; }
 .loyalty-card { margin: 18px 0; padding: 22px; border: 1px solid #5f4b2d; background: radial-gradient(ellipse at 8% 0%, #c69b5a1c, transparent 50%), #191916; }
 .loyalty-card-heading { display: flex; align-items: center; gap: 12px; }
 .loyalty-card-heading h2,.section-heading h2,.team-intro-card h2 { margin: 6px 0 0; color: #f3f0e9; font: 500 22px Georgia, serif; }
@@ -303,6 +326,8 @@
   .team-columns { grid-template-columns: 1fr; }
   .customer-appointment { grid-template-columns: 1fr 1fr; }
   .customer-appointment > div:last-child { justify-items: start; }
+  .customer-booking-form { grid-template-columns: 1fr; }
+  .customer-booking-times,.customer-booking-submit { grid-column: auto; }
 }
 @media (min-width: 521px) and (max-width: 850px) {
   .appointment-row { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr); }

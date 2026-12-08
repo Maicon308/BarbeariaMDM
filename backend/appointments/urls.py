@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     AvailabilityView,
+    ClientAppointmentCreateView,
     PublicAppointmentCreateView,
     PublicBarbershopView,
     BarberTeamMemberView,
@@ -46,6 +47,11 @@ urlpatterns = [
         "public/shops/<slug:slug>/appointments/",
         PublicAppointmentCreateView.as_view(),
         name="public-appointment-create",
+    ),
+    path(
+        "client/shops/<slug:slug>/appointments/",
+        ClientAppointmentCreateView.as_view(),
+        name="client-appointment-create",
     ),
     path("staff/shops/<slug:slug>/", StaffShopView.as_view(), name="staff-shop"),
     path("staff/shops/<slug:slug>/subscription/", OwnerSubscriptionView.as_view(), name="shop-subscription"),

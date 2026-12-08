@@ -87,11 +87,22 @@ class AvailabilityView(APIView):
 
 
 class PublicAppointmentCreateView(APIView):
-    def post(self, request, slug):
+    def post(self, request, slug, trusted_client=None):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
         require_shop_subscription(barbershop)
+        booking_payload = request.data.copy()
+        if trusted_client:
+            if trusted_client.barbershop_id != barbershop.pk:
+                raise PermissionDenied("Esta conta nÃ£o pertence a esta barbearia.")
+            booking_payload.update({
+                "customer_name": trusted_client.name,
+                "phone": trusted_client.phone,
+                "cpf": trusted_client.cpf,
+                "customer_password": "",
+            })
         serializer = PublicAppointmentSerializer(
-            data=request.data, context={"barbershop": barbershop}
+            data=booking_payload,
+            context={"barbershop": barbershop, "authenticated_client": trusted_client},
         )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -146,27 +157,30 @@ class PublicAppointmentCreateView(APIView):
                     user__is_active=True,
                 )
 
-                client, created = Client.objects.get_or_create(
-                    barbershop=barbershop,
-                    phone=data["phone"],
-                    defaults={
-                        "name": data["customer_name"],
-                        "cpf": data.get("cpf", ""),
-                    },
-                )
-                password = data.get("customer_password", "")
-                if not created:
-                    client.name = data["customer_name"]
-                    if data.get("cpf"):
-                        client.cpf = data["cpf"]
-                    update_fields = ["name", "cpf"]
-                    if password and not client.password_hash:
+                if trusted_client:
+                    client = trusted_client
+                else:
+                    client, created = Client.objects.get_or_create(
+                        barbershop=barbershop,
+                        phone=data["phone"],
+                        defaults={
+                            "name": data["customer_name"],
+                            "cpf": data.get("cpf", ""),
+                        },
+                    )
+                    password = data.get("customer_password", "")
+                    if not created:
+                        client.name = data["customer_name"]
+                        if data.get("cpf"):
+                            client.cpf = data["cpf"]
+                        update_fields = ["name", "cpf"]
+                        if password and not client.password_hash:
+                            client.password_hash = make_password(password)
+                            update_fields.append("password_hash")
+                        client.save(update_fields=update_fields)
+                    elif password:
                         client.password_hash = make_password(password)
-                        update_fields.append("password_hash")
-                    client.save(update_fields=update_fields)
-                elif password:
-                    client.password_hash = make_password(password)
-                    client.save(update_fields=["password_hash"])
+                        client.save(update_fields=["password_hash"])
 
                 appointment = Appointment.objects.create(
                     barbershop=barbershop,
@@ -199,6 +213,14 @@ class PublicAppointmentCreateView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class ClientAppointmentCreateView(PublicAppointmentCreateView):
+    authentication_classes = [ClientTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        return super().post(request, slug, trusted_client=request.user)
 
 
 class StaffShopView(APIView):

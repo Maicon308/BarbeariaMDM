@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { CalendarDays, Check, Clock3, Gift, LogOut, Scissors, Star, UserRound } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, Clock3, Gift, LogOut, Scissors, Star, UserRound, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { clientApi, publicApi } from "../services/api";
 
@@ -32,6 +32,12 @@ type CustomerData = {
   appointments: CustomerAppointment[];
 };
 
+type BookingShop = {
+  timezone: string;
+  services: { id: number; name: string; description: string; duration_minutes: number; price: string }[];
+};
+type BookingSlot = { starts_at: string; barber_id: number; barber_name: string };
+
 const statusNames: Record<string, string> = {
   booked: "Reservado",
   confirmed: "Confirmado",
@@ -55,19 +61,34 @@ function money(value: string) {
   return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+function todayForTimezone(timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function formatSlotTime(value: string, timeZone: string) {
+  return new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone,
+  }).format(new Date(value));
+}
+
 export function CustomerLoginPage() {
   const navigate = useNavigate();
-  const [slug, setSlug] = useState(new URLSearchParams(window.location.search).get("barbearia") || "");
+  const [slug] = useState(new URLSearchParams(window.location.search).get("barbearia") || "barbearia-mdm");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!slug.trim()) {
-      toast.error("Informe a barbearia.");
-      return;
-    }
     setSubmitting(true);
     try {
       const { data } = await publicApi.post<{ access: string }>(
@@ -85,16 +106,13 @@ export function CustomerLoginPage() {
 
   return (
     <main className="login-screen min-h-screen">
-      <Link className="login-back" to="/?barbearia=barbearia-mdm">Voltar ao agendamento</Link>
+      <Link className="login-back" to={`/?barbearia=${encodeURIComponent(slug)}`}>Voltar ao agendamento</Link>
       <section className="login-card">
         <span className="login-mark"><UserRound size={22} /></span>
         <p className="eyebrow">ÁREA DO CLIENTE</p>
         <h1>Acompanhe seus cortes</h1>
         <p className="login-description">Veja seus próximos horários, histórico e progresso no cartão fidelidade.</p>
         <form className="login-form" onSubmit={signIn}>
-          <label className="field">Identificador da barbearia
-            <input required autoCapitalize="none" value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="barbearia-mdm" />
-          </label>
           <label className="field">WhatsApp
             <input required type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="(11) 99999-9999" />
           </label>
@@ -115,6 +133,8 @@ export function CustomerDashboard() {
   const [data, setData] = useState<CustomerData | null>(null);
   const [loading, setLoading] = useState(true);
   const [barbershopPaused, setBarbershopPaused] = useState(false);
+  const [bookingOpen, setBookingOpen] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -132,7 +152,7 @@ export function CustomerDashboard() {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [navigate, slug]);
+  }, [navigate, refreshVersion, slug]);
 
   function signOut() {
     localStorage.removeItem("client_access_token");
@@ -163,7 +183,15 @@ export function CustomerDashboard() {
         <div className="staff-header-user"><span className="staff-user-name"><UserRound size={15} />{data?.name}</span><button type="button" className="logout-button" onClick={signOut} aria-label="Sair"><LogOut size={17} /></button></div>
       </header>
       <section className="staff-content customer-content">
-        <div className="staff-title-row"><div><p className="eyebrow"><Scissors size={14} /> SUA CONTA</p><h1>Olá, {data?.name.split(" ")[0]}.</h1><p className="staff-subtitle">Seus horários e seu histórico ficam reunidos aqui.</p></div><Link className="refresh-button customer-book-link" to={`/?barbearia=${encodeURIComponent(slug)}`}>Agendar outro corte</Link></div>
+        <div className="staff-title-row"><div><p className="eyebrow"><Scissors size={14} /> SUA CONTA</p><h1>Olá, {data?.name.split(" ")[0]}.</h1><p className="staff-subtitle">Seus horários e seu histórico ficam reunidos aqui.</p></div><button className="refresh-button customer-book-link" type="button" aria-expanded={bookingOpen} onClick={() => setBookingOpen((open) => !open)}>{bookingOpen ? "Fechar agendamento" : data?.appointments.length ? "Agendar outro corte" : "Agendar primeiro corte"}</button></div>
+        {bookingOpen && <CustomerBookingForm
+          slug={slug}
+          onClose={() => setBookingOpen(false)}
+          onBooked={() => {
+            setBookingOpen(false);
+            setRefreshVersion((version) => version + 1);
+          }}
+        />}
         <section className="loyalty-card">
           <div className="loyalty-card-heading"><span className="loyalty-gift"><Gift size={20} /></span><div><p className="eyebrow">CARTÃO FIDELIDADE</p><h2>Seu próximo corte grátis</h2></div></div>
           <div className="loyalty-stamps" aria-label={`${data?.loyalty_stamps ?? 0} de 10 cortes`}>
@@ -189,6 +217,123 @@ export function CustomerDashboard() {
         </section>
       </section>
     </main>
+  );
+}
+
+function CustomerBookingForm({ slug, onClose, onBooked }: {
+  slug: string;
+  onClose: () => void;
+  onBooked: () => void;
+}) {
+  const [shop, setShop] = useState<BookingShop | null>(null);
+  const [serviceId, setServiceId] = useState<number | null>(null);
+  const [date, setDate] = useState("");
+  const [slots, setSlots] = useState<BookingSlot[]>([]);
+  const [selectedSlot, setSelectedSlot] = useState<BookingSlot | null>(null);
+  const [loadingShop, setLoadingShop] = useState(true);
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const shopPath = `/public/shops/${encodeURIComponent(slug)}`;
+  const selectedService = shop?.services.find((service) => service.id === serviceId) || null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    publicApi.get<BookingShop>(`${shopPath}/`, { signal: controller.signal })
+      .then(({ data: result }) => {
+        setShop(result);
+        setServiceId(result.services[0]?.id ?? null);
+        setDate(todayForTimezone(result.timezone));
+      })
+      .catch((cause: any) => {
+        if (!controller.signal.aborted) {
+          setError(cause?.response?.data?.detail || "N\u00e3o foi poss\u00edvel carregar os servi\u00e7os.");
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoadingShop(false); });
+    return () => controller.abort();
+  }, [shopPath]);
+
+  useEffect(() => {
+    if (!serviceId || !date) return;
+    const controller = new AbortController();
+    setLoadingSlots(true);
+    setSelectedSlot(null);
+    publicApi.get<{ slots: BookingSlot[] }>(
+      `${shopPath}/availability/?service_id=${serviceId}&date=${date}`,
+      { signal: controller.signal },
+    )
+      .then(({ data: result }) => setSlots(result.slots))
+      .catch((cause: any) => {
+        if (!controller.signal.aborted) {
+          setSlots([]);
+          setError(cause?.response?.data?.detail || "N\u00e3o foi poss\u00edvel carregar os hor\u00e1rios.");
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoadingSlots(false); });
+    return () => controller.abort();
+  }, [date, serviceId, shopPath]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedService || !selectedSlot) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const { data: appointment } = await clientApi.post<{ starts_at: string; barber: string }>(
+        `/client/shops/${encodeURIComponent(slug)}/appointments/`,
+        {
+          service_id: selectedService.id,
+          starts_at: selectedSlot.starts_at,
+          barber_id: selectedSlot.barber_id,
+        },
+      );
+      toast.success(`Agendamento confirmado para ${formatSlotTime(appointment.starts_at, shop?.timezone || "America/Sao_Paulo")} com ${appointment.barber}.`);
+      onBooked();
+    } catch (cause: any) {
+      const message = cause?.response?.data?.detail || "N\u00e3o foi poss\u00edvel agendar. Escolha outro hor\u00e1rio.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <section className="customer-booking-panel" aria-label="Agendar atendimento">
+      <div className="customer-booking-heading">
+        <div><p className="eyebrow"><CalendarDays size={14} /> NOVO AGENDAMENTO</p><h2>Escolha seu próximo horário</h2><p>Seus dados de cliente já estão vinculados à sua conta.</p></div>
+        <button type="button" className="customer-booking-close" onClick={onClose} aria-label="Fechar agendamento"><X size={18} /></button>
+      </div>
+      {loadingShop ? <div className="staff-empty"><span className="loader" />Carregando serviços...</div> : error && !shop ? <div className="feedback error" role="alert">{error}</div> : !shop ? null : (
+        <form className="customer-booking-form" onSubmit={submit}>
+          <div className="customer-booking-services">
+            <p className="customer-booking-label">1. Escolha o serviço</p>
+            {shop.services.map((service) => <button type="button" className={`customer-service-choice ${service.id === serviceId ? "selected" : ""}`} key={service.id} onClick={() => { setServiceId(service.id); setError(""); }}>
+              <span><strong>{service.name}</strong><small>{service.duration_minutes} min</small></span><strong>{money(service.price)}</strong>
+            </button>)}
+            {!shop.services.length && <p className="staff-empty">Nenhum serviço está disponível.</p>}
+          </div>
+          <div className="customer-booking-date">
+            <label className="customer-booking-label" htmlFor="customer-booking-date">2. Escolha a data</label>
+            <input id="customer-booking-date" type="date" min={todayForTimezone(shop.timezone)} value={date} onChange={(event) => { setDate(event.target.value); setError(""); }} />
+          </div>
+          <div className="customer-booking-times">
+            <p className="customer-booking-label">3. Horários disponíveis</p>
+            {loadingSlots ? <div className="slots-loading"><span className="loader small" />Buscando horários...</div> : (
+              <div className="customer-slot-grid">{slots.map((slot) => <button type="button" key={`${slot.starts_at}-${slot.barber_id}`} className={`customer-slot ${selectedSlot === slot ? "selected" : ""}`} onClick={() => setSelectedSlot(slot)}>
+                <strong>{formatSlotTime(slot.starts_at, shop.timezone)}</strong><small>{slot.barber_name}</small>
+              </button>)}{!slots.length && <p className="staff-empty">Não há horários livres nesta data. Escolha outro dia.</p>}</div>
+            )}
+          </div>
+          {error && <div className="feedback error" role="alert">{error}</div>}
+          <button className="customer-booking-submit" type="submit" disabled={!selectedService || !selectedSlot || submitting || loadingSlots}>
+            {submitting ? "Confirmando..." : "Confirmar agendamento"}{!submitting && <ArrowRight size={16} />}
+          </button>
+        </form>
+      )}
+    </section>
   );
 }
 
