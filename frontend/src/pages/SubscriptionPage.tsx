@@ -13,7 +13,10 @@ type PendingOrder = { id: number; plan: string; amount: string; status: string; 
 type OwnerSubscriptionData = { subscription: SubscriptionInfo; owner_email: string; plans: Plan[]; pix: Billing; orders: PendingOrder[] };
 
 function money(value: string) { return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }); }
-function monthlyPrice(plan: Plan) { return money(String(Number(plan.price) / (plan.duration_days / 30.4375))); }
+function monthlyPrice(plan: Plan) {
+  const months = plan.code === "months_6" ? 6 : plan.code === "year_1" ? 12 : 36;
+  return money(String(Number(plan.price) / months));
+}
 function errorMessage(cause: any) {
   const payload = cause?.response?.data;
   const detail = payload?.detail;
