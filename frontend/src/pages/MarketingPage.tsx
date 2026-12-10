@@ -3,6 +3,7 @@ import type { MouseEvent } from "react";
 import { ArrowRight, CalendarDays, Check, Clock3, DollarSign, Menu, Scissors, ShieldCheck, TrendingUp, Users, WalletCards, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { publicApi } from "../services/api";
+import { planBillingPeriod } from "../services/planPricing";
 import "../marketing.css";
 
 type Plan = {
@@ -19,7 +20,7 @@ type Plan = {
 const planFeatures: Record<string, string[]> = {
   starter: ["Agendamento online por link", "Cadastro de serviços e preços", "Agenda e caixa", "Área do cliente e fidelidade"],
   pro: ["Tudo do Starter", "Até 5 barbeiros com acesso individual", "Agenda da equipe em um só lugar", "Clientes e programa de fidelidade"],
-  master: ["Tudo do Pro", "Barbeiros sem limite", "Acessos individuais para a equipe", "Agenda e caixa da barbearia"],
+  master: ["Tudo do Pro", "Acessos individuais para a equipe", "Agenda e caixa da barbearia"],
 };
 
 function money(value: string | number) {
@@ -67,6 +68,18 @@ export default function MarketingPage() {
       .finally(() => { if (!controller.signal.aborted) setPlansLoading(false); });
     return () => controller.abort();
   }, [refreshPlans]);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") setRefreshPlans((value) => value + 1);
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, []);
 
   const paidPlans = plans.filter((plan) => !plan.is_trial);
   const trialLink = "/cadastrar-barbearia";
@@ -154,12 +167,12 @@ export default function MarketingPage() {
         {plansLoading ? <div className="marketing-plans-loading" aria-label="Carregando planos"><span /><span /><span /></div> : plansError ? <div className="marketing-plans-error" role="alert"><p>Não foi possível carregar os preços agora.</p><button type="button" onClick={() => setRefreshPlans((value) => value + 1)}>Tentar novamente</button></div> : <div className="marketing-plan-grid">
           {paidPlans.map((plan) => {
             const popular = plan.code === "pro";
-            const features = planFeatures[plan.code] || [teamSize(plan), "Agendamento online por link", "Agenda e caixa", "Área do cliente"];
+            const features = planFeatures[plan.code] || ["Agendamento online por link", "Agenda e caixa", "Área do cliente"];
             return <article className={`marketing-plan-card ${popular ? "popular" : ""}`} key={plan.id}>
               {popular && <span className="marketing-popular-badge">MAIS ESCOLHIDO</span>}
               <p className="marketing-plan-name">{plan.name}</p>
               <p className="marketing-plan-audience">{plan.code === "starter" ? "Para barbearias solo" : plan.code === "pro" ? "Para equipes em crescimento" : "Para equipes maiores"}</p>
-              <div className="marketing-plan-price"><strong>{money(plan.price)}</strong><span>/ mês</span></div>
+              <div className="marketing-plan-price"><strong>{money(plan.price)}</strong><span>/ {planBillingPeriod(plan.duration_days)}</span></div>
               <p className="marketing-plan-capacity">{teamSize(plan)}</p>
               <ul>{features.map((feature) => <li key={feature}><Check size={15} />{feature}</li>)}</ul>
               <Link className={popular ? "marketing-plan-button primary" : "marketing-plan-button"} to={`/assinatura?novo=1&plano=${encodeURIComponent(plan.code)}`}>Escolher {plan.name}</Link>
@@ -167,7 +180,7 @@ export default function MarketingPage() {
           })}
         </div>}
         <div className="marketing-trial-note"><span><Clock3 size={17} /></span><p><strong>Experimente por 7 dias, sem custo.</strong><small>Conheça o sistema antes de escolher um plano pago.</small></p><Link to={trialLink}>Começar teste grátis <ArrowRight size={15} /></Link></div>
-        <p className="marketing-billing-note">Planos pagos com ciclo de 30 dias. A liberação acontece após a confirmação do Pix.</p>
+        <p className="marketing-billing-note">O preço exibido corresponde ao ciclo do plano. A liberação acontece após a confirmação do Pix.</p>
       </section>
 
       <section className="marketing-about" id="sobre">

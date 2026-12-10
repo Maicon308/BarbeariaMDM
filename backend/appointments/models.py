@@ -115,27 +115,30 @@ class SubscriptionOrder(models.Model):
         CANCELLED = "cancelled", "Cancelado"
 
     barbershop = models.ForeignKey(
-        Barbershop, on_delete=models.CASCADE, related_name="subscription_orders"
+        Barbershop, on_delete=models.CASCADE, related_name="subscription_orders", verbose_name="Barbearia"
     )
-    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT)
-    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
-    amount = models.DecimalField(max_digits=8, decimal_places=2)
-    created_at = models.DateTimeField(auto_now_add=True)
-    paid_at = models.DateTimeField(null=True, blank=True)
-    email_sent_at = models.DateTimeField(null=True, blank=True)
-    email_delivery_error = models.CharField(max_length=255, blank=True)
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT, verbose_name="Plano")
+    status = models.CharField("Situação", max_length=12, choices=Status.choices, default=Status.PENDING)
+    amount = models.DecimalField("Valor", max_digits=8, decimal_places=2)
+    created_at = models.DateTimeField("Criado em", auto_now_add=True)
+    paid_at = models.DateTimeField("Pago em", null=True, blank=True)
+    email_sent_at = models.DateTimeField("E-mail enviado em", null=True, blank=True)
+    email_delivery_error = models.CharField("Erro no envio do e-mail", max_length=255, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
         verbose_name = "pedido de assinatura"
         verbose_name_plural = "pedidos de assinatura"
 
+    def __str__(self):
+        return f"Pedido #{self.pk} — {self.barbershop.name} — {self.plan.name}"
+
 
 class PlatformBillingSettings(models.Model):
-    pix_key = models.CharField(max_length=180, blank=True)
-    pix_recipient = models.CharField(max_length=120, blank=True)
-    pix_city = models.CharField(max_length=80, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    pix_key = models.CharField("Chave Pix", max_length=180, blank=True)
+    pix_recipient = models.CharField("Nome do recebedor", max_length=120, blank=True)
+    pix_city = models.CharField("Cidade", max_length=80, blank=True)
+    updated_at = models.DateTimeField("Atualizado em", auto_now=True)
 
     class Meta:
         verbose_name = "configuração de cobrança da plataforma"

@@ -31,7 +31,7 @@ O painel registra a forma de pagamento informada pela equipe; ele não confirma 
 - Pagamento de assinatura: com a API Pix do Banco Inter configurada, a confirmação é automática e uma chave de ativação de uso único chega por e-mail; o responsável informa essa chave no sistema. Sem a integração, o Pix é manual e a administração confirma o recebimento.
 - O painel do dono mostra o contador de expiração somente nos últimos 7 dias de um plano pago. Quando o acesso expira, a barbearia é direcionada à tela de renovação.
 
-No ambiente local, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure a chave Pix em `http://localhost:3000/plataforma`. Os preços iniciais sugeridos são R$ 179,40 por 6 meses, R$ 299,00 por 1 ano e R$ 719,00 por 3 anos; o administrador pode alterá-los nessa mesma tela. O teste gratuito dura 7 dias e inicia automaticamente no cadastro.
+No ambiente local, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure a chave Pix em `http://localhost:3000/plataforma`. Os preços dos planos são configurados nessa mesma tela e exibidos no site a partir dos valores salvos no backend. O teste gratuito dura 7 dias e inicia automaticamente no cadastro.
 
 Para confirmação automática via Inter, configure `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, os certificados mTLS em `./secrets`, `INTER_PIX_KEY` e uma URL HTTPS pública em `INTER_WEBHOOK_URL` no `.env`. O comando `docker compose exec backend python manage.py configure_banco_inter_webhook` registra o webhook. Sem essas credenciais e certificados, o checkout usa o Pix manual.
 
