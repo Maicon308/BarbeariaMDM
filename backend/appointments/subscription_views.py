@@ -50,6 +50,8 @@ def email_delivery_ready():
     return (
         "smtp.EmailBackend" in settings.EMAIL_BACKEND
         and bool(settings.EMAIL_HOST)
+        and bool(settings.EMAIL_HOST_USER)
+        and bool(settings.EMAIL_HOST_PASSWORD)
         and bool(settings.DEFAULT_FROM_EMAIL)
     )
 
@@ -251,6 +253,35 @@ class ShopOnboardingView(APIView):
             order = SubscriptionOrder.objects.create(
                 barbershop=shop, plan=plan, amount=plan.price
             )
+        from billing.providers.banco_inter import InterApiError, is_configured
+
+        if is_configured():
+            from billing.services import charge_payload, create_pix_charge
+
+            try:
+                charge = create_pix_charge(order, request=request)
+            except InterApiError:
+                logger.exception("Falha ao criar Pix automatico no cadastro order_id=%s", order.pk)
+            else:
+                charge_data = charge_payload(charge)
+                return Response(
+                    {
+                        "shop_slug": shop.slug,
+                        "shop_name": shop.name,
+                        "access": str(refresh.access_token),
+                        "refresh": str(refresh),
+                        "trial_started": False,
+                        "order": {"id": order.pk, "status": order.status, "amount": str(order.amount)},
+                        "pix": {
+                            **pix_payload(),
+                            "pix_copia_e_cola": charge.pix_copy_paste,
+                            "qr_code_data_url": charge_data["qr_code_data_url"],
+                        },
+                        "email_delivery_ready": email_delivery_ready(),
+                        "message": "Pague pelo QR Code ou Pix Copia e Cola. A chave de ativacao chega por e-mail apos a confirmacao.",
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
         return Response(
             {
                 "shop_slug": shop.slug,

@@ -4,13 +4,15 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.core import mail
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from appointments.models import Barbershop, ShopSubscription, SubscriptionOrder, SubscriptionPlan
+from appointments.models import Barbershop, LicenseKey, Membership, ShopSubscription, SubscriptionOrder, SubscriptionPlan
 
 from .models import PixCharge, PixWebhookEvent
 from .providers import banco_inter
@@ -63,6 +65,16 @@ class PixWebhookTests(TestCase):
     def setUp(self):
         self.client = APIClient()
         self.shop = Barbershop.objects.create(name="Barbearia Pix", slug="barbearia-pix")
+        self.owner = get_user_model().objects.create_user(
+            username="owner-pix",
+            email="owner@example.com",
+            password="unused-in-test",
+        )
+        Membership.objects.create(
+            barbershop=self.shop,
+            user=self.owner,
+            role=Membership.Role.OWNER,
+        )
         self.plan = SubscriptionPlan.objects.get(code=SubscriptionPlan.Code.PRO)
         self.now = timezone.now()
         self.subscription = ShopSubscription.objects.create(
@@ -97,23 +109,42 @@ class PixWebhookTests(TestCase):
         }
 
     @patch("billing.services.banco_inter.get_immediate_charge")
-    def test_webhook_confirms_order_and_extends_subscription_only_once(self, verify_charge):
+    def test_webhook_emails_activation_key_and_activates_only_after_key_use(self, verify_charge):
         verify_charge.return_value = self.remote_charge
         original_expiry = self.subscription.ends_at
 
-        first = process_pix_webhook(self.payload)
-        after_first = ShopSubscription.objects.get(pk=self.subscription.pk).ends_at
-        second = process_pix_webhook(self.payload)
-        after_second = ShopSubscription.objects.get(pk=self.subscription.pk).ends_at
+        with override_settings(
+            EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+            DEFAULT_FROM_EMAIL="billing@example.com",
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                first = process_pix_webhook(self.payload)
+                second = process_pix_webhook(self.payload)
 
         self.assertEqual(first, [{"txid": self.charge.txid, "duplicate": False}])
         self.assertEqual(second, [{"txid": self.charge.txid, "duplicate": True}])
-        self.assertEqual(after_first, original_expiry + timedelta(days=self.plan.duration_days))
-        self.assertEqual(after_second, after_first)
+        self.assertEqual(ShopSubscription.objects.get(pk=self.subscription.pk).ends_at, original_expiry)
         self.assertEqual(SubscriptionOrder.objects.get(pk=self.order.pk).status, SubscriptionOrder.Status.PAID)
         self.assertEqual(PixCharge.objects.get(pk=self.charge.pk).status, PixCharge.Status.PAID)
         self.assertEqual(PixWebhookEvent.objects.filter(end_to_end_id=self.end_to_end_id).count(), 1)
+        self.assertEqual(LicenseKey.objects.filter(order=self.order, is_active=True).count(), 1)
+        self.assertIsNotNone(SubscriptionOrder.objects.get(pk=self.order.pk).email_sent_at)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Sua chave de ativacao unica e:", mail.outbox[0].body)
         verify_charge.assert_called_once_with(self.charge.txid)
+
+        activation_code = mail.outbox[0].body.split("Sua chave de ativacao unica e:\n", 1)[1].split("\n", 1)[0]
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.post(
+            reverse("shop-license-activate", args=[self.shop.slug]),
+            {"license_key": activation_code},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            ShopSubscription.objects.get(pk=self.subscription.pk).ends_at,
+            original_expiry + timedelta(days=self.plan.duration_days),
+        )
 
     @patch("billing.services.banco_inter.get_immediate_charge")
     def test_public_webhook_returns_success_after_bank_verification(self, verify_charge):

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { MouseEvent } from "react";
 import { ArrowRight, CalendarDays, Check, Clock3, DollarSign, Menu, Scissors, ShieldCheck, TrendingUp, Users, WalletCards, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { publicApi } from "../services/api";
@@ -32,6 +33,15 @@ function teamSize(plan: Plan) {
   return `${plan.duration_days} dias de acesso`;
 }
 
+function scrollToSection(sectionId: string) {
+  const section = document.getElementById(sectionId);
+  if (!section) return;
+  const headerHeight = document.querySelector<HTMLElement>(".marketing-header")?.getBoundingClientRect().height || 0;
+  const top = Math.max(0, section.getBoundingClientRect().top + window.scrollY - headerHeight - 16);
+  const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  window.scrollTo({ top, behavior });
+}
+
 export default function MarketingPage() {
   const location = useLocation();
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -43,7 +53,7 @@ export default function MarketingPage() {
   useEffect(() => {
     const sectionId = location.pathname === "/planos" ? "planos" : location.pathname === "/funcionalidades" ? "funcionalidades" : "";
     if (!sectionId) return;
-    const frame = window.requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" }));
+    const frame = window.requestAnimationFrame(() => scrollToSection(sectionId));
     return () => window.cancelAnimationFrame(frame);
   }, [location.pathname]);
 
@@ -62,19 +72,24 @@ export default function MarketingPage() {
   const trialLink = "/cadastrar-barbearia";
 
   function closeMenu() { setMenuOpen(false); }
+  function followSectionLink(event: MouseEvent<HTMLAnchorElement>, sectionId: string) {
+    event.preventDefault();
+    window.history.pushState(null, "", `#${sectionId}`);
+    scrollToSection(sectionId);
+  }
 
   return (
     <main className="marketing-site">
       <header className="marketing-header">
         <div className="marketing-header-inner">
-          <a className="marketing-brand" href="#inicio" aria-label="Barbearia MDM, início">
+          <a className="marketing-brand" href="#inicio" onClick={(event) => followSectionLink(event, "inicio")} aria-label="Barbearia MDM, início">
             <span className="marketing-brand-mark"><Scissors size={20} /></span>
             <span><strong>BARBEARIA MDM</strong><small>GESTÃO PARA BARBEARIAS</small></span>
           </a>
           <nav className="marketing-nav" aria-label="Navegação principal">
-            <a href="#funcionalidades">Funcionalidades</a>
-            <a href="#planos">Planos</a>
-            <a href="#sobre">Sobre o sistema</a>
+            <a href="#funcionalidades" onClick={(event) => followSectionLink(event, "funcionalidades")}>Funcionalidades</a>
+            <a href="#planos" onClick={(event) => followSectionLink(event, "planos")}>Planos</a>
+            <a href="#sobre" onClick={(event) => followSectionLink(event, "sobre")}>Sobre o sistema</a>
             <Link to="/barbeiros">Espaço do barbeiro</Link>
           </nav>
           <div className="marketing-header-actions">
@@ -86,9 +101,9 @@ export default function MarketingPage() {
           </button>
         </div>
         {menuOpen && <nav className="marketing-mobile-nav" aria-label="Navegação móvel">
-          <a href="#funcionalidades" onClick={closeMenu}>Funcionalidades</a>
-          <a href="#planos" onClick={closeMenu}>Planos</a>
-          <a href="#sobre" onClick={closeMenu}>Sobre o sistema</a>
+          <a href="#funcionalidades" onClick={(event) => { closeMenu(); followSectionLink(event, "funcionalidades"); }}>Funcionalidades</a>
+          <a href="#planos" onClick={(event) => { closeMenu(); followSectionLink(event, "planos"); }}>Planos</a>
+          <a href="#sobre" onClick={(event) => { closeMenu(); followSectionLink(event, "sobre"); }}>Sobre o sistema</a>
           <Link to="/acessar" onClick={closeMenu}>Acessar como cliente, barbeiro ou dono</Link>
           <Link to="/barbeiros" onClick={closeMenu}>Espaço do barbeiro</Link>
           <Link to={trialLink} onClick={closeMenu}>Testar grátis</Link>
@@ -102,7 +117,7 @@ export default function MarketingPage() {
           <p className="marketing-hero-description">Agendamento online, equipe e caixa organizados em um só lugar. Ganhe tempo na gestão e atenção para cada cliente.</p>
           <div className="marketing-hero-actions">
             <Link className="marketing-primary-button" to={trialLink}>Começar teste grátis de 7 dias <ArrowRight size={17} /></Link>
-            <a className="marketing-secondary-link" href="#funcionalidades">Conhecer o sistema</a>
+            <a className="marketing-secondary-link" href="#funcionalidades" onClick={(event) => followSectionLink(event, "funcionalidades")}>Conhecer o sistema</a>
           </div>
           <div className="marketing-proof"><ShieldCheck size={15} /><span>7 dias grátis</span><i /><span>Sem cartão de crédito</span><i /><span>Cadastro online</span></div>
         </div>
@@ -165,9 +180,9 @@ export default function MarketingPage() {
       </section>
 
       <footer className="marketing-footer">
-        <a className="marketing-brand" href="#inicio"><span className="marketing-brand-mark"><Scissors size={18} /></span><span><strong>BARBEARIA MDM</strong><small>GESTÃO PARA BARBEARIAS</small></span></a>
+        <a className="marketing-brand" href="#inicio" onClick={(event) => followSectionLink(event, "inicio")}><span className="marketing-brand-mark"><Scissors size={18} /></span><span><strong>BARBEARIA MDM</strong><small>GESTÃO PARA BARBEARIAS</small></span></a>
         <span>Agenda, equipe e caixa em um só lugar.</span>
-        <div><a href="#planos">Planos</a><Link to="/acessar">Acessar</Link><Link to="/barbeiros">Espaço do barbeiro</Link></div>
+        <div><a href="#planos" onClick={(event) => followSectionLink(event, "planos")}>Planos</a><Link to="/acessar">Acessar</Link><Link to="/barbeiros">Espaço do barbeiro</Link></div>
       </footer>
     </main>
   );

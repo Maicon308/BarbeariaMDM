@@ -64,6 +64,9 @@ class PixChargeStatusView(APIView):
                 "status": charge.status,
                 "paid_at": charge.paid_at,
                 "expires_at": charge.expires_at,
+                "order_status": charge.order.status,
+                "email_sent_at": charge.order.email_sent_at,
+                "email_delivery_error": charge.order.email_delivery_error,
                 "subscription": subscription_payload(member.barbershop),
             }
         )

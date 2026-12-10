@@ -11,3 +11,4 @@ channels-redis>=4.2,<5
 django-redis>=5.4,<6
 requests>=2.32,<3
 qrcode>=8,<9
+python-dotenv>=1.0,<2

@@ -38,7 +38,7 @@ function restoredOrder(data: OwnerSubscriptionData, orderId = ""): OrderInfo | n
     charge_status: pending.charge_status,
     email_sent_at: pending.email_sent_at,
     email_delivery_error: pending.email_delivery_error,
-    message: `Pedido criado em ${new Date(pending.created_at).toLocaleString("pt-BR")}. Faça o Pix e aguarde a conferência para receber sua chave de ativação.`,
+    message: pending.charge_status ? `Pedido criado em ${new Date(pending.created_at).toLocaleString("pt-BR")}. Pague pelo Pix e aguarde a confirmação automática; a chave chegará por e-mail.` : `Pedido criado em ${new Date(pending.created_at).toLocaleString("pt-BR")}. Faça o Pix e aguarde a conferência para receber sua chave de ativação.`,
   } : null;
 }
 
@@ -68,6 +68,7 @@ export default function SubscriptionPage() {
   const [login, setLogin] = useState({ username: "", password: "" });
   const [emailDeliveryReady, setEmailDeliveryReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [orderStatusNotice, setOrderStatusNotice] = useState("");
   const checkoutOrderId = new URLSearchParams(window.location.search).get("pedido");
 
   useEffect(() => {
@@ -112,7 +113,7 @@ export default function SubscriptionPage() {
       if (checking) return;
       checking = true;
       try {
-        const { data } = await api.get<{ status: string; paid_at: string | null; subscription: SubscriptionInfo }>(
+        const { data } = await api.get<{ status: string; paid_at: string | null; order_status: string; email_sent_at: string | null; email_delivery_error: string; subscription: SubscriptionInfo }>(
           `/staff/shops/${encodeURIComponent(shopSlug)}/pix-charges/${activeOrderId}/`,
         );
         if (!active) return;
@@ -120,11 +121,17 @@ export default function SubscriptionPage() {
         if (data.status === "paid") {
           setOrder((current) => {
             if (!current || current.id !== activeOrderId) return current;
-            const updated = { ...current, status: "paid", charge_status: "paid" };
+            const updated = {
+              ...current,
+              status: data.order_status,
+              charge_status: data.status,
+              email_sent_at: data.email_sent_at,
+              email_delivery_error: data.email_delivery_error,
+            };
             sessionStorage.setItem("subscription_checkout", JSON.stringify(updated));
             return updated;
           });
-          toast.success("Pix confirmado. Seu plano foi ativado automaticamente.");
+          toast.success("Pix confirmado. Consulte seu e-mail para receber a chave de ativação.");
         }
       } catch { /* A próxima consulta repete em poucos segundos. */ }
       finally { checking = false; }
@@ -239,7 +246,9 @@ export default function SubscriptionPage() {
         setOrder(updated);
         sessionStorage.setItem("subscription_checkout", JSON.stringify(updated));
       }
-      toast.success(updated?.status === "paid" ? "Pagamento confirmado. Confira o status da chave abaixo." : "Ainda aguardando a confirmação do Pix.");
+      setOrderStatusNotice(updated?.status === "paid"
+        ? "Pagamento confirmado. Confira abaixo a liberação da sua chave."
+        : "Seu Pix ainda aguarda a conferência da administração.");
     } catch (cause) {
       setShowLogin(true);
       toast.error(errorMessage(cause));
@@ -252,22 +261,18 @@ export default function SubscriptionPage() {
       <header className="subscription-header"><a href="/" className="subscription-logo"><span><Scissors size={20} /></span><strong>{shopName || "BARBEARIA MDM"}</strong></a><span className="subscription-secure"><ShieldCheck size={15} />{order.pix.pix_copia_e_cola ? "Pix automático via Inter" : "Pagamento manual via Pix"}</span></header>
       <div className="subscription-content subscription-checkout-content">
         <button type="button" className="text-link" onClick={() => navigate(`/assinatura?barbearia=${encodeURIComponent(shopSlug)}`)}>Voltar &agrave; assinatura</button>
-        <section className="subscription-hero"><div><p className="eyebrow"><WalletCards size={14} /> ASSINATURA {order.status === "paid" ? "CONFIRMADA" : "EM ANDAMENTO"}</p><h1>{order.status === "paid" ? (order.pix.pix_copia_e_cola ? <>Seu<br /><em>plano está ativo.</em></> : <>Ative seu<br /><em>plano agora.</em></>) : <>Conclua seu<br /><em>pagamento Pix.</em></>}</h1><p>{order.status === "paid" ? (order.pix.pix_copia_e_cola ? "O pagamento foi confirmado e a assinatura renovada automaticamente." : "Entre com o acesso do responsável e cole a chave recebida por e-mail no campo abaixo.") : (order.pix.pix_copia_e_cola ? "Pague com o QR Code ou Pix Copia e Cola. A confirmação libera seu plano automaticamente." : "Após pagar, entre com o acesso do responsável para acompanhar a conferência e ativar o plano nesta mesma tela.")}</p></div><div className="subscription-hero-mark"><CrownShape /></div></section>
+        <section className="subscription-hero"><div><p className="eyebrow"><WalletCards size={14} /> ASSINATURA {order.status === "paid" ? "CONFIRMADA" : "EM ANDAMENTO"}</p><h1>{order.status === "paid" ? <>Ative seu<br /><em>plano agora.</em></> : <>Conclua seu<br /><em>pagamento Pix.</em></>}</h1><p>{order.status === "paid" ? "Pagamento confirmado. Entre com o acesso do responsável e informe a chave enviada por e-mail." : (order.pix.pix_copia_e_cola ? "Pague pelo QR Code ou Pix Copia e Cola. Depois da confirmação do Inter, enviaremos a chave por e-mail." : "Depois de pagar, entre com o acesso do responsável para acompanhar e receber a chave de ativação.")}</p></div><div className="subscription-hero-mark"><CrownShape /></div></section>
         <OrderCard order={order} />
         {order.status === "paid" ? (
           <section className="subscription-panel checkout-activation-panel">
             <p className="eyebrow">PAGAMENTO CONFIRMADO</p>
-            {order.pix.pix_copia_e_cola ? <>
-              <h2>Seu plano foi liberado automaticamente.</h2>
-              <p>A renovação já está ativa na barbearia {shopName}.</p>
-              <button type="button" className="subscription-primary" onClick={() => navigate(`/painel/${encodeURIComponent(shopSlug)}`)}>Ir para o painel</button>
-            </> : <>
+            <>
               {order.email_sent_at ? <p className="email-delivery-status">Chave enviada para <strong>{ownerEmail || "o e-mail cadastrado"}</strong> em {new Date(order.email_sent_at).toLocaleString("pt-BR")}.</p> : <div className="email-delivery-warning"><strong>{emailDeliveryReady ? "O envio da chave não foi confirmado." : "Envio de e-mail ainda não configurado neste servidor."}</strong><span>{order.email_delivery_error || (emailDeliveryReady ? "Fale com o suporte da plataforma para reemitir a chave." : "O responsável pela plataforma precisa configurar SMTP para enviar mensagens à caixa de entrada.")}</span></div>}
               {showLogin ? <><h2>Acesse para ativar</h2><form className="subscription-form single-column" onSubmit={signIn}><label>Identificador da barbearia<input required value={shopSlug} onChange={(event) => setShopSlug(event.target.value)} /></label><label>Usuário<input required value={login.username} onChange={(event) => setLogin({ ...login, username: event.target.value })} autoComplete="username" /></label><label>Senha<input required type="password" value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} autoComplete="current-password" /></label><button className="subscription-primary" type="submit" disabled={submitting}><LockKeyhole size={16} />{submitting ? "Entrando..." : "Entrar para ativar"}</button></form></> : <><h2>Cole sua chave de ativação</h2><form className="license-activate-form" onSubmit={activateKey}><label><KeyRound size={15} />Chave enviada ao responsável<input required value={licenseKey} onChange={(event) => setLicenseKey(event.target.value.toUpperCase())} placeholder="AAAAAA-BBBBBB-CCCCCC-DDDDDD" autoComplete="off" /></label><button type="submit" disabled={submitting}>{submitting ? "Ativando..." : "Ativar meu plano"}</button></form><button type="button" className="text-link" onClick={() => void refreshOrderStatus()} disabled={refreshing}><RefreshCw size={14} />Atualizar status</button></>}
-            </>}
+            </>
           </section>
         ) : (
-          <section className="subscription-panel checkout-activation-panel"><p className="eyebrow">ACOMPANHE SEU PEDIDO</p><h2>{order.pix.pix_copia_e_cola ? "Aguardando confirmação automática" : "Confirmação manual do Pix"}</h2><p>{order.pix.pix_copia_e_cola ? "Esta tela consulta o status do pagamento a cada 5 segundos. Seu plano será renovado assim que o Inter confirmar." : "Assim que a administração confirmar o pagamento, o campo para inserir sua chave aparecerá aqui."}</p>{showLogin ? <form className="subscription-form single-column" onSubmit={signIn}><label>Identificador da barbearia<input required value={shopSlug} onChange={(event) => setShopSlug(event.target.value)} /></label><label>Usuário<input required value={login.username} onChange={(event) => setLogin({ ...login, username: event.target.value })} autoComplete="username" /></label><label>Senha<input required type="password" value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} autoComplete="current-password" /></label><button className="subscription-primary" type="submit" disabled={submitting}><LockKeyhole size={16} />{submitting ? "Entrando..." : "Entrar para acompanhar"}</button></form> : <button type="button" className="subscription-primary" onClick={() => void refreshOrderStatus()} disabled={refreshing}><RefreshCw size={15} />{refreshing ? "Consultando..." : "Atualizar status do pagamento"}</button>}</section>
+          <section className="subscription-panel checkout-activation-panel"><p className="eyebrow">ACOMPANHE SEU PEDIDO</p><h2>{order.pix.pix_copia_e_cola ? "Aguardando confirmação automática" : "Confirmação manual do Pix"}</h2><p>{order.pix.pix_copia_e_cola ? "Esta tela consulta o pagamento a cada 5 segundos. Quando o Inter confirmar, enviaremos sua chave por e-mail." : "Assim que a administração confirmar o pagamento, enviaremos sua chave de ativação por e-mail."}</p>{showLogin ? <form className="subscription-form single-column" onSubmit={signIn}><label>Identificador da barbearia<input required value={shopSlug} onChange={(event) => setShopSlug(event.target.value)} /></label><label>Usuário<input required value={login.username} onChange={(event) => setLogin({ ...login, username: event.target.value })} autoComplete="username" /></label><label>Senha<input required type="password" value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} autoComplete="current-password" /></label><button className="subscription-primary" type="submit" disabled={submitting}><LockKeyhole size={16} />{submitting ? "Entrando..." : "Entrar para acompanhar"}</button></form> : <><button type="button" className="subscription-primary" onClick={() => void refreshOrderStatus()} disabled={refreshing}><RefreshCw size={15} />{refreshing ? "Consultando..." : "Atualizar status do pagamento"}</button>{orderStatusNotice && <p className="subscription-order-status-notice" role="status" aria-live="polite">{orderStatusNotice}</p>}</>}</section>
         )}
       </div>
       <footer className="subscription-footer">{shopName || "BARBEARIA MDM"} - Acesso liberado ap&oacute;s a confirma&ccedil;&atilde;o do pagamento.</footer>
@@ -328,11 +333,11 @@ function OrderCard({ order }: { order: OrderInfo }) {
       <p className="eyebrow">{paid ? "PAGAMENTO CONFIRMADO" : "PEDIDO DE ASSINATURA"}</p>
       <h2>{order.plan}</h2>
       <strong className="pix-order-price">{money(order.amount)}</strong>
-      <p>{paid ? (automaticPix ? "Pagamento confirmado e plano ativado automaticamente." : "Pagamento confirmado pela administração da plataforma.") : order.message}</p>
+      <p>{paid ? "Pagamento confirmado. Use a chave enviada por e-mail para ativar o plano." : order.message}</p>
       {!paid && automaticPix && <div className="pix-automatic-payment">
         {order.pix.qr_code_data_url && <img className="pix-qr-code" style={{ display: "block", width: 190, height: 190, margin: "0 auto 16px", background: "#fff", borderRadius: 10, padding: 10 }} src={order.pix.qr_code_data_url} alt="QR Code Pix para pagamento" />}
         <div className="pix-key-line"><span>Pix Copia e Cola</span><code>{order.pix.pix_copia_e_cola}</code><button type="button" className="pix-copy-button" onClick={() => void copyPix(order.pix.pix_copia_e_cola || "")}><Copy size={14} />Copiar código Pix</button></div>
-        <p className="pix-help">A confirmação é consultada automaticamente. Depois do pagamento, sua assinatura será liberada sem precisar informar uma chave.</p>
+        <p className="pix-help">A confirmação é consultada automaticamente. Depois de pagar, a chave de ativação será enviada por e-mail.</p>
       </div>}
       {!paid && !automaticPix && (order.pix.pix_key ? <div className="pix-key-line"><span>Chave Pix</span><strong>{order.pix.pix_key}</strong><button type="button" className="pix-copy-button" onClick={() => void copyPix(order.pix.pix_key || "")}><Copy size={14} />Copiar chave Pix</button>{order.pix.pix_recipient && <small>{order.pix.pix_recipient} &middot; {order.pix.pix_city}</small>}</div> : <div className="pix-key-line"><strong>Chave Pix ainda não configurada.</strong><small>Entre em contato com a administração da plataforma.</small></div>)}
       {!paid && !automaticPix && <p className="pix-help">Após pagar, envie o comprovante à administração. A liberação será feita após a conferência e você receberá uma chave para ativar o plano.</p>}

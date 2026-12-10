@@ -181,6 +181,7 @@ body { background: var(--ink); }
 .checkout-activation-panel h2 { margin-bottom: 10px; }
 .email-delivery-status { color: #c5b894; font-size: 10px; line-height: 1.7; }
 .email-delivery-status strong { color: #f0e7d4; }
+.subscription-order-status-notice { margin: 12px 0 0; padding: 10px 12px; border-left: 2px solid #c9a24e; background: #c9a24e12; color: #dbc88f !important; }
 .email-delivery-warning { display: grid; gap: 7px; margin: 12px 0; padding: 13px 15px; border: 1px solid #80643f; background: #201b12; color: #e1c480; font-size: 10px; line-height: 1.7; }
 .email-delivery-warning span { color: #b3a88e; font-size: 9px; }
 .checkout-activation-panel > .text-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; }

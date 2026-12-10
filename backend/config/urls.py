@@ -26,7 +26,7 @@ def health(request):
             cache.delete(key)
         except Exception:
             checks["redis"] = "error"
-    healthy = all(value == "ok" for value in checks.values())
+    healthy = checks["database"] == "ok" and checks["redis"] in {"ok", "not_configured"}
     return JsonResponse(
         {"status": "ok" if healthy else "error", "checks": checks},
         status=200 if healthy else 503,

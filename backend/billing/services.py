@@ -10,7 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from appointments.audit import record_audit
-from appointments.models import Barbershop, ShopSubscription, SubscriptionOrder
+from appointments.models import Barbershop, SubscriptionOrder
 
 from .models import PixCharge, PixWebhookEvent
 from .providers import banco_inter
@@ -146,6 +146,9 @@ def process_pix_webhook(payload):
                 continue
             if charge.status == PixCharge.Status.PAID:
                 raise ValueError("Esta cobrança já foi liquidada por outro pagamento.")
+            order = SubscriptionOrder.objects.select_for_update().get(pk=charge.order_id)
+            if order.status == SubscriptionOrder.Status.PAID:
+                raise ValueError("Este pedido já foi processado.")
             PixWebhookEvent.objects.create(
                 charge=charge,
                 txid=txid,
@@ -157,51 +160,38 @@ def process_pix_webhook(payload):
             charge.end_to_end_id = end_to_end_id
             charge.paid_at = now
             charge.save(update_fields=["status", "end_to_end_id", "paid_at", "updated_at"])
-            order = SubscriptionOrder.objects.select_for_update().get(pk=charge.order_id)
-            if order.status != SubscriptionOrder.Status.PAID:
-                order.status = SubscriptionOrder.Status.PAID
-                order.paid_at = now
-                order.save(update_fields=["status", "paid_at"])
-            subscription, created = ShopSubscription.objects.select_for_update().get_or_create(
-                barbershop=order.barbershop,
-                defaults={
-                    "plan": order.plan,
-                    "source": ShopSubscription.Source.PIX,
-                    "starts_at": now,
-                    "ends_at": now + timedelta(days=order.plan.duration_days),
-                },
-            )
-            if not created:
-                starts_at = subscription.ends_at if subscription.ends_at > now else now
-                subscription.plan = order.plan
-                subscription.source = ShopSubscription.Source.PIX
-                subscription.starts_at = starts_at
-                subscription.ends_at = starts_at + timedelta(days=order.plan.duration_days)
-                subscription.save(update_fields=["plan", "source", "starts_at", "ends_at", "updated_at"])
+            order.status = SubscriptionOrder.Status.PAID
+            order.paid_at = now
+            order.save(update_fields=["status", "paid_at"])
+            from appointments.subscription_views import issue_license_key
+
+            activation_code = issue_license_key(order.plan, assigned_to=order.barbershop, order=order)
             record_audit(
                 "billing.pix.payment_confirmed",
                 barbershop=order.barbershop,
                 details={"order_id": order.pk, "plan_code": order.plan.code, "amount": str(amount), "txid": txid, "end_to_end_id": end_to_end_id},
             )
-            transaction.on_commit(lambda order_id=order.pk: _queue_receipt(order_id))
+            transaction.on_commit(
+                lambda order_id=order.pk, code=activation_code: _deliver_activation_key(order_id, code)
+            )
         results.append({"txid": txid, "duplicate": False})
     return results
 
 
-def _queue_receipt(order_id):
+def _deliver_activation_key(order_id, code):
     try:
-        order = SubscriptionOrder.objects.select_related("barbershop").get(pk=order_id)
+        order = SubscriptionOrder.objects.select_related("plan", "barbershop").get(pk=order_id)
         owner = order.barbershop.memberships.select_related("user").filter(role="owner", is_active=True).first()
-        if owner and owner.user.email:
-            from notifications.services import enqueue_notification
+        if not owner or not owner.user.email:
+            order.email_sent_at = None
+            order.email_delivery_error = "Cadastre um e-mail para o responsavel da barbearia."
+            order.save(update_fields=["email_sent_at", "email_delivery_error"])
+            return
+        from appointments.subscription_views import send_activation_email
 
-            enqueue_notification(
-                channel="email",
-                recipient=owner.user.email,
-                template="pix_receipt",
-                payload={"shop_name": order.barbershop.name, "plan_name": order.plan.name, "amount": str(order.amount)},
-                barbershop=order.barbershop,
-                idempotency_key=f"pix-receipt:{order.pk}",
-            )
+        email_sent, _email_mode, email_error = send_activation_email(order, owner, code)
+        order.email_sent_at = timezone.now() if email_sent else None
+        order.email_delivery_error = email_error
+        order.save(update_fields=["email_sent_at", "email_delivery_error"])
     except Exception:
-        logger.exception("Falha ao enfileirar recibo de pagamento order_id=%s", order_id)
+        logger.exception("Falha ao enviar chave de ativacao order_id=%s", order_id)

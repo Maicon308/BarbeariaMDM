@@ -1,5 +1,7 @@
 from datetime import time, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -16,7 +18,7 @@ from .models import (
     Membership,
     Service,
     ShopSubscription,
-    ShopSubscription,
+    SubscriptionOrder,
     SubscriptionPlan,
 )
 
@@ -183,6 +185,35 @@ class ShopRegistrationAndTenantTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["available"])
         self.assertEqual(response.data["suggested_slug"], "barbearia-central-2")
+
+    @patch("billing.services.charge_payload", return_value={"qr_code_data_url": "data:image/svg+xml;base64,test"})
+    @patch("billing.services.create_pix_charge")
+    @patch("billing.providers.banco_inter.is_configured", return_value=True)
+    def test_paid_onboarding_returns_automatic_inter_pix_charge(
+        self, _inter_configured, create_charge, _charge_payload
+    ):
+        create_charge.return_value = SimpleNamespace(pix_copy_paste="000201pix")
+
+        response = self.client.post(
+            reverse("shop-onboarding"),
+            {
+                "name": "Barbearia para Teste Pix",
+                "slug": "teste-pix-onboarding",
+                "owner_name": "Ana Silva",
+                "email": "ana@example.com",
+                "username": "ana-teste-pix",
+                "password": "Complex-Random-Passphrase-82!",
+                "phone": "11999998888",
+                "plan_code": SubscriptionPlan.Code.PRO,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["pix"]["pix_copia_e_cola"], "000201pix")
+        self.assertEqual(response.data["pix"]["qr_code_data_url"], "data:image/svg+xml;base64,test")
+        self.assertEqual(response.data["order"]["status"], SubscriptionOrder.Status.PENDING)
+        create_charge.assert_called_once()
 
     def test_owner_from_shop_a_cannot_read_shop_b_staff_endpoint(self):
         shop_a = Barbershop.objects.create(name="A", slug="shop-a")
