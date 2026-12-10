@@ -334,6 +334,9 @@
 .checkout-actions .team-submit { flex: 1; }
 .checkout-cancel { padding: 0 13px; border: 1px solid #3a3934; background: transparent; color: #d3cec2; font-size: 10px; cursor: pointer; }
 
+.login-role-link { display: block; margin-top: 12px; color: #dfbd83; font-size: 10px; text-align: center; text-decoration: none; }
+.login-role-link:hover { color: #f0d7aa; }
+
 @media (max-width: 780px) {
   .team-columns { grid-template-columns: 1fr; }
   .customer-summary-grid { grid-template-columns: 1fr; }
@@ -369,4 +372,51 @@
   .appointment-row { grid-template-columns: 61px minmax(0, 1fr); }
   .appointment-actions { grid-column: 2; grid-row: auto; justify-content: start; }
   .checkout-dialog { padding: 23px 17px; }
+}
+
+/* Acabamento comum e ajustes para navegação por toque. */
+body { overflow-x: hidden; }
+.login-card,.staff-stat,.appointments-panel,.team-panel,.customer-network-shops,.customer-history,.loyalty-card,.customer-booking-panel { border-radius: 14px; }
+.staff-header { position: sticky; z-index: 30; top: 0; background: #11110fee; backdrop-filter: blur(14px); }
+.staff-brand .brand-mark { border-radius: 10px; background: #c69b5a0a; }
+.staff-stat { background: linear-gradient(145deg, #1c1b18, #171715); box-shadow: 0 10px 28px #0002; }
+.appointments-panel,.team-panel,.customer-history,.customer-network-shops { overflow: hidden; box-shadow: 0 16px 44px #0002; }
+.appointment-row > *, .customer-appointment > *, .team-member > * { min-width: 0; }
+.refresh-button,.logout-button,.panel-tabs button,.appointment-actions button,.pagination-bar button,.team-submit,.team-toggle { border-radius: 9px; }
+.login-button { border-radius: 10px; }
+.login-card { border-radius: 18px; }
+.staff-header-user { min-width: 0; }
+.staff-user-name { min-width: 0; }
+.staff-user-name:not(svg) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.customer-summary-grid article { min-width: 0; border-radius: 12px; background: linear-gradient(145deg, #1c1b18, #171715); }
+.customer-summary-grid article > span { line-height: 1.5; }
+.customer-network-shop,.customer-service-choice,.customer-slot,.customer-review { border-radius: 10px; }
+.customer-booking-panel { overflow: hidden; }
+.loyalty-card { box-shadow: 0 18px 48px #0003; }
+.team-panel .section-heading,.section-heading { flex-wrap: wrap; }
+.team-member { border-radius: 0; }
+.staff-screen button:focus-visible,.login-screen a:focus-visible,.staff-screen a:focus-visible,.login-screen input:focus-visible,.staff-screen input:focus-visible,.staff-screen select:focus-visible,.staff-screen textarea:focus-visible { outline: 2px solid #dfbd83; outline-offset: 2px; }
+
+@media (max-width: 780px) {
+  .customer-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .staff-title-row { flex-wrap: wrap; }
+  .staff-title-row > div { min-width: 0; }
+}
+
+@media (max-width: 520px) {
+  .staff-header { padding-right: 11px; padding-left: 11px; }
+  .staff-brand strong,.portal-brand strong { max-width: 155px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .staff-title-row { align-items: flex-start; gap: 12px; }
+  .staff-title-row h1 { overflow-wrap: anywhere; }
+  .staff-title-row .refresh-button { margin-left: auto; }
+  .customer-summary-grid { grid-template-columns: 1fr; }
+  .customer-appointment { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .customer-appointment > div:last-child { justify-items: start; }
+  .customer-review { grid-template-columns: 1fr; }
+  .customer-review textarea,.review-submit { grid-column: 1; }
+  .review-submit { justify-self: stretch; min-height: 38px; }
+  .panel-tabs { overflow-x: auto; scrollbar-width: thin; }
+  .panel-tabs button { flex: 0 0 auto; white-space: nowrap; }
+  .team-password-details form { flex-direction: column; align-items: stretch; }
+  .team-password-details button { min-height: 34px; }
 }

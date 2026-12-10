@@ -15,6 +15,8 @@ const CustomerLoginPage = lazy(() => import("./pages/CustomerPortal").then((modu
 const PlatformDashboard = lazy(() => import("./pages/PlatformDashboard"));
 const SubscriptionPage = lazy(() => import("./pages/SubscriptionPage"));
 const ShopRegistrationPage = lazy(() => import("./pages/ShopRegistrationPage"));
+const BarberMarketplacePage = lazy(() => import("./pages/BarberMarketplace"));
+const AccessPage = lazy(() => import("./pages/AccessPage"));
 
 export default function App() {
   return (
@@ -32,8 +34,12 @@ export default function App() {
           <Route path="/funcionalidades" element={<MarketingPage />} />
           <Route path="/planos" element={<MarketingPage />} />
           <Route path="/cadastrar-barbearia" element={<ShopRegistrationPage />} />
+          <Route path="/acessar" element={<AccessPage />} />
+          <Route path="/barbeiros" element={<BarberMarketplacePage />} />
+          <Route path="/espaco-do-barbeiro" element={<BarberMarketplacePage />} />
           <Route path="/barbearia/:slug" element={<BookingPage />} />
           <Route path="/painel/login" element={<LoginPage />} />
+          <Route path="/cliente" element={<CustomerLoginPage />} />
           <Route path="/cliente/login" element={<CustomerLoginPage />} />
           <Route path="/cliente/:slug" element={<CustomerDashboard />} />
           <Route path="/assinatura" element={<SubscriptionPage />} />

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, CalendarDays, Check, LockKeyhole, LogIn, LogOut, Scissors, UserPlus, WalletCards } from "lucide-react";
+import { ArrowRight, CalendarDays, LockKeyhole, LogIn, LogOut, Scissors, UserPlus, WalletCards } from "lucide-react";
 import toast from "react-hot-toast";
 import { api, publicApi } from "../services/api";
+import "../barber-marketplace.css";
 
 type Period = "day" | "week" | "month" | "year";
 type Offer = {
@@ -37,7 +38,6 @@ export default function BarberMarketplacePage() {
   const [data, setData] = useState<Marketplace | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [showSignup, setShowSignup] = useState(false);
   const [login, setLogin] = useState({ username: "", password: "" });
   const [form, setForm] = useState<AuthForm>({ name: "", username: "", email: "", password: "" });
 

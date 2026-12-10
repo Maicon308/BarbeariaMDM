@@ -2,15 +2,18 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, LockKeyhole, Scissors } from "lucide-react";
 import toast from "react-hot-toast";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 
 type TokenResponse = { access: string; refresh: string };
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const returnPath = (location.state as { from?: string } | null)?.from || "";
+  const returnSlug = returnPath.match(/^\/painel\/([^/]+)/)?.[1] || "";
   const [shopSlug, setShopSlug] = useState(
-    new URLSearchParams(window.location.search).get("barbearia") || "",
+    new URLSearchParams(window.location.search).get("barbearia") || returnSlug || "",
   );
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -97,6 +100,7 @@ export default function LoginPage() {
           </button>
         </form>
         <small className="login-footnote">O acesso é liberado pelo administrador da barbearia.</small>
+        <Link className="login-role-link" to="/acessar">Entrar como cliente ou barbeiro</Link>
       </section>
     </main>
   );

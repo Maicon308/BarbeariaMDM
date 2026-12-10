@@ -75,9 +75,10 @@ export default function MarketingPage() {
             <a href="#funcionalidades">Funcionalidades</a>
             <a href="#planos">Planos</a>
             <a href="#sobre">Sobre o sistema</a>
+            <Link to="/barbeiros">Espaço do barbeiro</Link>
           </nav>
           <div className="marketing-header-actions">
-            <Link className="marketing-login" to="/painel/login">Entrar</Link>
+            <Link className="marketing-login" to="/acessar">Acessar</Link>
             <Link className="marketing-header-cta" to={trialLink}>Testar grátis</Link>
           </div>
           <button className="marketing-menu-button" type="button" aria-label={menuOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
@@ -88,7 +89,8 @@ export default function MarketingPage() {
           <a href="#funcionalidades" onClick={closeMenu}>Funcionalidades</a>
           <a href="#planos" onClick={closeMenu}>Planos</a>
           <a href="#sobre" onClick={closeMenu}>Sobre o sistema</a>
-          <Link to="/painel/login" onClick={closeMenu}>Entrar</Link>
+          <Link to="/acessar" onClick={closeMenu}>Acessar como cliente, barbeiro ou dono</Link>
+          <Link to="/barbeiros" onClick={closeMenu}>Espaço do barbeiro</Link>
           <Link to={trialLink} onClick={closeMenu}>Testar grátis</Link>
         </nav>}
       </header>
@@ -165,7 +167,7 @@ export default function MarketingPage() {
       <footer className="marketing-footer">
         <a className="marketing-brand" href="#inicio"><span className="marketing-brand-mark"><Scissors size={18} /></span><span><strong>BARBEARIA MDM</strong><small>GESTÃO PARA BARBEARIAS</small></span></a>
         <span>Agenda, equipe e caixa em um só lugar.</span>
-        <div><a href="#planos">Planos</a><Link to="/painel/login">Entrar</Link></div>
+        <div><a href="#planos">Planos</a><Link to="/acessar">Acessar</Link><Link to="/barbeiros">Espaço do barbeiro</Link></div>
       </footer>
     </main>
   );

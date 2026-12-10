@@ -88,21 +88,26 @@ function formatSlotTime(value: string, timeZone: string) {
 
 export function CustomerLoginPage() {
   const navigate = useNavigate();
-  const [slug] = useState(new URLSearchParams(window.location.search).get("barbearia") || "barbearia-mdm");
+  const [slug, setSlug] = useState(new URLSearchParams(window.location.search).get("barbearia") || "");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const shopSlug = slug.trim();
+    if (!shopSlug) {
+      toast.error("Informe o endereço da sua barbearia.");
+      return;
+    }
     setSubmitting(true);
     try {
       const { data } = await publicApi.post<{ access: string }>(
-        `/public/shops/${encodeURIComponent(slug.trim())}/client/login/`,
+        `/public/shops/${encodeURIComponent(shopSlug)}/client/login/`,
         { phone, password },
       );
       localStorage.setItem("client_access_token", data.access);
-      navigate(`/cliente/${encodeURIComponent(slug.trim())}`, { replace: true });
+      navigate(`/cliente/${encodeURIComponent(shopSlug)}`, { replace: true });
     } catch {
       toast.error("Telefone ou senha inválidos.");
     } finally {
@@ -112,13 +117,16 @@ export function CustomerLoginPage() {
 
   return (
     <main className="login-screen min-h-screen">
-      <Link className="login-back" to={`/?barbearia=${encodeURIComponent(slug)}`}>Voltar ao agendamento</Link>
+      <Link className="login-back" to={slug ? `/?barbearia=${encodeURIComponent(slug)}` : "/acessar"}>Voltar</Link>
       <section className="login-card">
         <span className="login-mark"><UserRound size={22} /></span>
         <p className="eyebrow">ÁREA DO CLIENTE</p>
         <h1>Acompanhe seus cortes</h1>
         <p className="login-description">Veja seus próximos horários, histórico e progresso no cartão fidelidade.</p>
         <form className="login-form" onSubmit={signIn}>
+          <label className="field">Endereço da barbearia
+            <input required autoCapitalize="none" autoComplete="url" value={slug} onChange={(event) => setSlug(event.target.value.toLowerCase().trim())} placeholder="Ex.: barbearia-central" />
+          </label>
           <label className="field">WhatsApp
             <input required type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="(11) 99999-9999" />
           </label>
@@ -128,6 +136,7 @@ export function CustomerLoginPage() {
           <button className="login-button" type="submit" disabled={submitting}>{submitting ? "Entrando..." : "Entrar na minha conta"}</button>
         </form>
         <small className="login-footnote">Crie sua senha ao fazer seu primeiro agendamento.</small>
+        <Link className="login-role-link" to="/acessar">Ver outras opções de acesso</Link>
       </section>
     </main>
   );
