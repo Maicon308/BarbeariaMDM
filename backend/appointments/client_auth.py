@@ -3,7 +3,7 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
-from .models import Client
+from .models import Client, CustomerAccount
 
 
 class ClientTokenAuthentication(BaseAuthentication):
@@ -20,12 +20,16 @@ class ClientTokenAuthentication(BaseAuthentication):
 
         try:
             token = AccessToken(parts[1].decode("utf-8"))
+            customer_id = token.get("customer_id")
+            if customer_id:
+                customer = CustomerAccount.objects.get(pk=customer_id)
+                return customer, token
             client_id = token.get("client_id")
             if not client_id:
-                raise AuthenticationFailed("A credencial não pertence a um cliente.")
-            client = Client.objects.select_related("barbershop").get(pk=client_id)
-        except (TokenError, UnicodeDecodeError, Client.DoesNotExist) as error:
-            raise AuthenticationFailed("Credencial inválida ou expirada.") from error
+                raise AuthenticationFailed("A credencial nao pertence a um cliente.")
+            client = Client.objects.select_related("barbershop", "account").get(pk=client_id)
+        except (TokenError, UnicodeDecodeError, Client.DoesNotExist, CustomerAccount.DoesNotExist) as error:
+            raise AuthenticationFailed("Credencial invalida ou expirada.") from error
 
         return client, token
 

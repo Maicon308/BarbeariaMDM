@@ -4,7 +4,7 @@ import { Copy, Crown, KeyRound, RefreshCw, Save, ShieldCheck, WalletCards } from
 import toast from "react-hot-toast";
 import { api } from "../services/api";
 
-type Plan = { id: number; code: string; name: string; duration_days: number; price: string; is_trial: boolean; is_active: boolean };
+type Plan = { id: number; code: string; name: string; duration_days: number; price: string; barber_limit?: number | null; is_trial: boolean; is_active: boolean };
 type Billing = { pix_key: string; pix_recipient: string; pix_city: string; email_delivery_ready?: boolean };
 type Order = { id: number; shop: string; slug: string; plan: string; amount: string; status: string; status_display: string; created_at: string; email_sent_at: string | null; email_delivery_error: string };
 
@@ -158,7 +158,7 @@ function PlanCard({ plan, saving, onSave }: { plan: Plan; saving: boolean; onSav
     <article className={`platform-plan-card ${plan.is_trial ? "trial" : ""}`}>
       <div className="platform-plan-top"><span>{plan.is_trial ? "EXPERIMENTE" : "PLANO DE ACESSO"}</span>{plan.is_trial && <strong>GRÁTIS</strong>}</div>
       <h3>{plan.name.replace(" · ", "\n")}</h3>
-      <p>{plan.is_trial ? "Uma semana para conhecer o sistema." : `${plan.duration_days} dias de acesso.`}</p>
+      <p>{plan.is_trial ? "Uma semana para conhecer o sistema." : `${plan.duration_days} dias · ${plan.barber_limit === null ? "barbeiros ilimitados" : plan.barber_limit ? `até ${plan.barber_limit} barbeiro(s)` : "sem limite de equipe"}.`}</p>
       {plan.is_trial ? <div className="platform-plan-price">R$ 0,00</div> : <label className="platform-price-field">Preço do plano<input type="number" min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} /></label>}
       {!plan.is_trial && <div className="platform-plan-toggle"><label><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />Disponível para venda</label><button type="button" onClick={() => onSave(plan, price, active)} disabled={saving}><Save size={14} />Salvar preço</button></div>}
     </article>

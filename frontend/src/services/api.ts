@@ -44,12 +44,13 @@ api.interceptors.response.use(
 
     original._retry = true;
     try {
-      const response = await axios.post<{ access: string }>(
+      const response = await axios.post<{ access: string; refresh?: string }>(
         `${API_BASE_URL}/auth/token/refresh/`,
         { refresh },
         { timeout: 20_000 },
       );
       localStorage.setItem("access_token", response.data.access);
+      if (response.data.refresh) localStorage.setItem("refresh_token", response.data.refresh);
       original.headers.Authorization = `Bearer ${response.data.access}`;
       return api(original);
     } catch (refreshError) {

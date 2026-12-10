@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { KeyRound, Plus, Scissors, ShieldCheck, UserRound, UserX, Users } from "lucide-react";
 import toast from "react-hot-toast";
 import { api } from "../services/api";
@@ -23,6 +24,7 @@ function errorMessage(cause: any) {
 
 export default function TeamManagement({ slug }: { slug: string }) {
   const [barbers, setBarbers] = useState<Barber[]>([]);
+  const [barberLimit, setBarberLimit] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
@@ -32,8 +34,8 @@ export default function TeamManagement({ slug }: { slug: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get<Barber[]>(`/staff/shops/${encodeURIComponent(slug)}/barbers/`, { signal: controller.signal })
-      .then(({ data }) => setBarbers(data))
+    api.get<{ members: Barber[]; barber_limit: number | null }>(`/staff/shops/${encodeURIComponent(slug)}/barbers/`, { signal: controller.signal })
+      .then(({ data }) => { setBarbers(data.members); setBarberLimit(data.barber_limit); })
       .catch((cause) => { if (!controller.signal.aborted) toast.error(errorMessage(cause)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -55,6 +57,9 @@ export default function TeamManagement({ slug }: { slug: string }) {
       setSaving(false);
     }
   }
+
+  const activeBarbers = barbers.filter((barber) => barber.is_active).length;
+  const atLimit = barberLimit !== null && activeBarbers >= barberLimit;
 
   async function toggleBarber(barber: Barber) {
     try {
@@ -88,7 +93,7 @@ export default function TeamManagement({ slug }: { slug: string }) {
       <section className="team-intro-card">
         <div className="team-intro-icon"><Users size={20} /></div>
         <div><p className="eyebrow">ACESSO INDIVIDUAL</p><h2>Equipe de barbeiros</h2><p>Crie um usuário e uma senha para cada barbeiro. Cada profissional vê apenas a própria agenda.</p></div>
-        <span className="team-total"><strong>{barbers.length}</strong> profissionais</span>
+        <span className="team-total"><strong>{activeBarbers}{barberLimit === null ? "" : ` / ${barberLimit}`}</strong> ativos</span>
       </section>
 
       <div className="team-columns">
@@ -98,9 +103,10 @@ export default function TeamManagement({ slug }: { slug: string }) {
             <label className="field">Nome completo<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex.: Rafael Santos" /></label>
             <label className="field">Usuário de acesso<input required minLength={3} maxLength={150} autoCapitalize="none" autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="Ex.: rafael.santos" /></label>
             <label className="field">Senha inicial<input required minLength={8} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Mínimo 8 caracteres" /></label>
-            <button className="team-submit" type="submit" disabled={saving}><Plus size={16} />{saving ? "Criando acesso..." : "Cadastrar barbeiro"}</button>
+            <button className="team-submit" type="submit" disabled={saving || atLimit}><Plus size={16} />{saving ? "Criando acesso..." : atLimit ? "Limite do plano atingido" : "Cadastrar barbeiro"}</button>
           </form>
           <p className="team-note"><ShieldCheck size={14} /> O barbeiro poderá entrar em <strong>Área da equipe</strong> com esse usuário e senha.</p>
+          {atLimit && <p className="team-note" role="status">Seu plano chegou ao limite de profissionais. <Link to={`/assinatura?barbearia=${encodeURIComponent(slug)}`}>Ver planos disponíveis</Link>.</p>}
         </section>
 
         <section className="team-panel team-list-panel">

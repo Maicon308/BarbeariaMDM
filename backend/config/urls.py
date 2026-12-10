@@ -1,16 +1,41 @@
 from django.contrib import admin
+from django.core.cache import cache
+from django.db import connections
+from django.http import JsonResponse
 from django.urls import include, path
-from rest_framework.decorators import api_view
-from rest_framework.response import Response
+from django.conf import settings
+import uuid
 
 
-@api_view(["GET"])
 def health(request):
-    return Response({"status": "ok"})
+    checks = {"database": "ok", "redis": "ok"}
+    try:
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        checks["database"] = "error"
+    if not settings.REDIS_URL:
+        checks["redis"] = "not_configured"
+    else:
+        key = f"healthcheck:{uuid.uuid4().hex}"
+        try:
+            cache.set(key, "ok", timeout=10)
+            if cache.get(key) != "ok":
+                checks["redis"] = "error"
+            cache.delete(key)
+        except Exception:
+            checks["redis"] = "error"
+    healthy = all(value == "ok" for value in checks.values())
+    return JsonResponse(
+        {"status": "ok" if healthy else "error", "checks": checks},
+        status=200 if healthy else 503,
+    )
 
 
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health/", health),
     path("api/v1/", include("appointments.urls")),
+    path("api/v1/", include("billing.urls")),
 ]

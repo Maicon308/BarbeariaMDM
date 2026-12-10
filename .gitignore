@@ -1,6 +1,11 @@
 .env
 .venv/
 venv/
+secrets/*
+!secrets/.gitkeep
+*.crt
+*.key
+*.pem
 __pycache__/
 *.py[cod]
 *.sqlite3

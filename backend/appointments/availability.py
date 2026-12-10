@@ -1,6 +1,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import Appointment, BarberHour, BusinessHour, Membership
@@ -27,6 +28,9 @@ def get_available_slots(barbershop, service, requested_date):
         is_off=False,
         starts_at__lt=shop_hours.closes_at,
         ends_at__gt=shop_hours.opens_at,
+    ).filter(
+        (Q(membership__expires_at__isnull=True) | Q(membership__expires_at__gt=timezone.now()))
+        & (Q(membership__starts_at__isnull=True) | Q(membership__starts_at__lte=timezone.now()))
     ).select_related("membership", "membership__user")
 
     day_start = datetime.combine(requested_date, time.min, tzinfo=timezone_for_shop)

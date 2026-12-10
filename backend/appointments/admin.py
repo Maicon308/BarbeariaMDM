@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from .models import (
     Appointment,
+    AuditLog,
     Barbershop,
     BarberHour,
     BusinessHour,
@@ -66,7 +67,7 @@ class ClientAdmin(admin.ModelAdmin):
 
 @admin.register(SubscriptionPlan)
 class SubscriptionPlanAdmin(admin.ModelAdmin):
-    list_display = ["name", "code", "duration_days", "price", "is_active"]
+    list_display = ["name", "code", "duration_days", "price", "barber_limit", "is_active"]
     list_editable = ["price", "is_active"]
     ordering = ["display_order"]
 
@@ -95,3 +96,20 @@ class SubscriptionOrderAdmin(admin.ModelAdmin):
 @admin.register(PlatformBillingSettings)
 class PlatformBillingSettingsAdmin(admin.ModelAdmin):
     list_display = ["pix_recipient", "pix_city", "updated_at"]
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(admin.ModelAdmin):
+    list_display = ["created_at", "action", "barbershop", "actor", "ip_address"]
+    list_filter = ["action", "created_at"]
+    search_fields = ["action", "barbershop__name", "actor__username"]
+    readonly_fields = ["barbershop", "actor", "action", "ip_address", "details", "created_at"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

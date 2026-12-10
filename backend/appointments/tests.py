@@ -15,6 +15,9 @@ from .models import (
     Client,
     Membership,
     Service,
+    ShopSubscription,
+    ShopSubscription,
+    SubscriptionPlan,
 )
 
 
@@ -25,6 +28,15 @@ class PublicBookingTests(TestCase):
             name="Barbearia Central",
             slug="central",
             timezone="America/Sao_Paulo",
+        )
+        plan = SubscriptionPlan.objects.get(code=SubscriptionPlan.Code.TRIAL_7)
+        now = timezone.now()
+        ShopSubscription.objects.create(
+            barbershop=self.shop,
+            plan=plan,
+            source=ShopSubscription.Source.TRIAL,
+            starts_at=now,
+            ends_at=now + timedelta(days=7),
         )
         for weekday in range(7):
             BusinessHour.objects.create(
@@ -69,10 +81,11 @@ class PublicBookingTests(TestCase):
                 "starts_at": self.starts_at.isoformat(),
                 "customer_name": "Maria Silva",
                 "phone": "(11) 99999-9999",
+                "customer_password": "cliente-password-82",
             },
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(Appointment.objects.count(), 1)
         appointment = Appointment.objects.get()
         self.assertEqual(appointment.barbershop, self.shop)
@@ -98,6 +111,7 @@ class PublicBookingTests(TestCase):
                 "starts_at": self.starts_at.isoformat(),
                 "customer_name": "Outra pessoa",
                 "phone": "11977777777",
+                "customer_password": "cliente-password-82",
             },
         )
 
@@ -120,11 +134,124 @@ class PublicBookingTests(TestCase):
                 "starts_at": self.starts_at.isoformat(),
                 "customer_name": "Joana",
                 "phone": "11966666666",
+                "customer_password": "cliente-password-82",
             },
         )
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Appointment.objects.count(), 0)
+
+
+class ShopRegistrationAndTenantTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.trial = SubscriptionPlan.objects.get(code=SubscriptionPlan.Code.TRIAL_7)
+
+    def test_self_service_registration_sanitizes_and_resolves_slug_collision(self):
+        Barbershop.objects.create(name="Existing", slug="barbearia-central")
+        response = self.client.post(
+            reverse("public-shop-registration"),
+            {
+                "name": "Barbearia Central",
+                "slug": "Barbearia Central",
+                "owner_name": "Maria Silva",
+                "email": "maria@example.com",
+                "username": "maria-central",
+                "phone": "11999998888",
+                "password": "Complex-Random-Passphrase-82!",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        shop = Barbershop.objects.get(slug=response.data["shop_slug"])
+        self.assertEqual(shop.slug, "barbearia-central-2")
+        self.assertEqual(shop.memberships.get().role, Membership.Role.OWNER)
+        subscription = ShopSubscription.objects.get(barbershop=shop)
+        self.assertEqual(subscription.plan, self.trial)
+        self.assertAlmostEqual(
+            (subscription.ends_at - subscription.starts_at).total_seconds(),
+            7 * 24 * 60 * 60,
+            delta=2,
+        )
+
+    def test_slug_availability_returns_a_collision_free_suggestion(self):
+        Barbershop.objects.create(name="Central", slug="barbearia-central")
+        response = self.client.get(
+            reverse("public-shop-slug-availability"), {"slug": "Barbearia Central"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["available"])
+        self.assertEqual(response.data["suggested_slug"], "barbearia-central-2")
+
+    def test_owner_from_shop_a_cannot_read_shop_b_staff_endpoint(self):
+        shop_a = Barbershop.objects.create(name="A", slug="shop-a")
+        shop_b = Barbershop.objects.create(name="B", slug="shop-b")
+        plan = SubscriptionPlan.objects.get(code=SubscriptionPlan.Code.TRIAL_7)
+        now = timezone.now()
+        for shop in (shop_a, shop_b):
+            ShopSubscription.objects.create(
+                barbershop=shop,
+                plan=plan,
+                source=ShopSubscription.Source.TRIAL,
+                starts_at=now,
+                ends_at=now + timedelta(days=7),
+            )
+        owner = get_user_model().objects.create_user(username="shop_a_owner", password="unused")
+        Membership.objects.create(barbershop=shop_a, user=owner, role=Membership.Role.OWNER)
+        barber_user = get_user_model().objects.create_user(username="shop_b_barber", password="unused")
+        barber = Membership.objects.create(barbershop=shop_b, user=barber_user, role=Membership.Role.BARBER)
+        service = Service.objects.create(
+            barbershop=shop_b,
+            name="Corte reservado",
+            duration_minutes=30,
+            price=Decimal("40.00"),
+        )
+        appointment = Appointment.objects.create(
+            barbershop=shop_b,
+            client=Client.objects.create(barbershop=shop_b, name="Cliente B", phone="11911112222"),
+            service=service,
+            barber=barber,
+            starts_at=now + timedelta(days=1),
+            ends_at=now + timedelta(days=1, minutes=30),
+        )
+        self.client.force_authenticate(user=owner)
+
+        response = self.client.get(reverse("staff-shop", args=[shop_b.slug]))
+
+        self.assertEqual(response.status_code, 404)
+        response = self.client.patch(
+            reverse("staff-appointment-status", args=[shop_b.slug, appointment.pk]),
+            {"status": Appointment.Status.CANCELLED},
+            format="json",
+        )
+        appointment.refresh_from_db()
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(appointment.status, Appointment.Status.BOOKED)
+
+    def test_expired_subscription_blocks_staff_data(self):
+        shop = Barbershop.objects.create(name="Expired", slug="expired-shop")
+        plan = SubscriptionPlan.objects.get(code=SubscriptionPlan.Code.TRIAL_7)
+        now = timezone.now()
+        ShopSubscription.objects.create(
+            barbershop=shop,
+            plan=plan,
+            source=ShopSubscription.Source.TRIAL,
+            starts_at=now - timedelta(days=8),
+            ends_at=now - timedelta(days=1),
+        )
+        owner = get_user_model().objects.create_user(username="expired_owner", password="unused")
+        Membership.objects.create(barbershop=shop, user=owner, role=Membership.Role.OWNER)
+        self.client.force_authenticate(user=owner)
+
+        response = self.client.get(reverse("staff-shop", args=[shop.slug]))
+
+        self.assertEqual(response.status_code, 402)
+
+
+class RemainingPublicBookingTests(TestCase):
+    def setUp(self):
+        PublicBookingTests.setUp(self)
 
     def test_availability_returns_future_slots_for_requested_service(self):
         requested_date = (timezone.localdate() + timedelta(days=1)).isoformat()
@@ -158,6 +285,7 @@ class PublicBookingTests(TestCase):
                 "customer_name": "Ana Silva",
                 "phone": "(11) 99999-9999",
                 "cpf": "111.111.111-11",
+                "customer_password": "cliente-password-82",
             },
         )
 
@@ -174,6 +302,7 @@ class PublicBookingTests(TestCase):
                 "starts_at": unaligned_start.isoformat(),
                 "customer_name": "Ana Silva",
                 "phone": "(11) 99999-9999",
+                "customer_password": "cliente-password-82",
             },
         )
 

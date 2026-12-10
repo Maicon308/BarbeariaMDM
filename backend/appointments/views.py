@@ -4,9 +4,10 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.cache import cache
 from django_filters.rest_framework import DjangoFilterBackend
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -19,10 +20,11 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import AccessToken
 
 from .availability import get_available_slots
+from .audit import record_audit
 from .client_auth import ClientTokenAuthentication
 from .filters import AppointmentFilter
 from .models import (
-    Appointment, Barbershop, BarberHour, BusinessHour, Client, LoyaltyStamp,
+    Appointment, Barbershop, BarberHour, BusinessHour, Client, CustomerAccount, LoyaltyStamp,
     Membership, Service,
 )
 from .serializers import PublicAppointmentSerializer, PublicBarbershopSerializer
@@ -38,7 +40,10 @@ from .staff_serializers import (
 
 def get_staff_membership(user, slug):
     membership = get_object_or_404(
-        Membership.objects.select_related("barbershop", "user"),
+        Membership.objects.select_related("barbershop", "user").filter(
+            (Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
+            & (Q(starts_at__isnull=True) | Q(starts_at__lte=timezone.now()))
+        ),
         user=user,
         barbershop__slug=slug,
         barbershop__is_active=True,
@@ -49,13 +54,24 @@ def get_staff_membership(user, slug):
 
 
 class PublicBarbershopView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
     def get(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
         require_shop_subscription(barbershop)
-        return Response(PublicBarbershopSerializer(barbershop).data)
+        cache_key = f"public-shop:v1:{barbershop.slug}"
+        payload = cache.get(cache_key)
+        if payload is None:
+            payload = PublicBarbershopSerializer(barbershop).data
+            cache.set(cache_key, payload, timeout=60)
+        return Response(payload)
 
 
 class AvailabilityView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
     def get(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
         require_shop_subscription(barbershop)
@@ -87,13 +103,17 @@ class AvailabilityView(APIView):
 
 
 class PublicAppointmentCreateView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "public_booking"
+
     def post(self, request, slug, trusted_client=None):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
         require_shop_subscription(barbershop)
         booking_payload = request.data.copy()
         if trusted_client:
-            if trusted_client.barbershop_id != barbershop.pk:
-                raise PermissionDenied("Esta conta nÃ£o pertence a esta barbearia.")
+            if isinstance(trusted_client, Client) and trusted_client.barbershop_id != barbershop.pk:
+                raise PermissionDenied("Esta conta nao pertence a esta barbearia.")
             booking_payload.update({
                 "customer_name": trusted_client.name,
                 "phone": trusted_client.phone,
@@ -102,7 +122,11 @@ class PublicAppointmentCreateView(APIView):
             })
         serializer = PublicAppointmentSerializer(
             data=booking_payload,
-            context={"barbershop": barbershop, "authenticated_client": trusted_client},
+            context={
+                "barbershop": barbershop,
+                "authenticated_client": trusted_client if isinstance(trusted_client, Client) else None,
+                "authenticated_customer": trusted_client if isinstance(trusted_client, CustomerAccount) else None,
+            },
         )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -157,23 +181,59 @@ class PublicAppointmentCreateView(APIView):
                     user__is_active=True,
                 )
 
-                if trusted_client:
+                if isinstance(trusted_client, Client):
                     client = trusted_client
+                elif isinstance(trusted_client, CustomerAccount):
+                    client = Client.objects.filter(
+                        barbershop=barbershop, phone=trusted_client.phone
+                    ).first()
+                    if client is None:
+                        client = Client.objects.create(
+                            barbershop=barbershop,
+                            account=trusted_client,
+                            name=trusted_client.name,
+                            phone=trusted_client.phone,
+                            cpf=trusted_client.cpf,
+                        )
+                    else:
+                        client.account = trusted_client
+                        client.name = trusted_client.name
+                        client.cpf = trusted_client.cpf
+                        client.save(update_fields=["account", "name", "cpf"])
                 else:
+                    password = data.get("customer_password", "")
+                    account, account_created = CustomerAccount.objects.get_or_create(
+                        phone=data["phone"],
+                        defaults={
+                            "name": data["customer_name"],
+                            "cpf": data.get("cpf", ""),
+                            "password_hash": make_password(password) if password else "",
+                        },
+                    )
+                    if not account_created:
+                        account.name = data["customer_name"]
+                        if data.get("cpf"):
+                            account.cpf = data["cpf"]
+                        update_fields = ["name", "cpf"]
+                        if password and not account.password_hash:
+                            account.password_hash = make_password(password)
+                            update_fields.append("password_hash")
+                        account.save(update_fields=update_fields)
                     client, created = Client.objects.get_or_create(
                         barbershop=barbershop,
                         phone=data["phone"],
                         defaults={
                             "name": data["customer_name"],
                             "cpf": data.get("cpf", ""),
+                            "account": account,
                         },
                     )
-                    password = data.get("customer_password", "")
                     if not created:
                         client.name = data["customer_name"]
                         if data.get("cpf"):
                             client.cpf = data["cpf"]
-                        update_fields = ["name", "cpf"]
+                        client.account = account
+                        update_fields = ["name", "cpf", "account"]
                         if password and not client.password_hash:
                             client.password_hash = make_password(password)
                             update_fields.append("password_hash")
@@ -190,6 +250,22 @@ class PublicAppointmentCreateView(APIView):
                     starts_at=starts_at,
                     ends_at=ends_at,
                     price_at_booking=service.price,
+                )
+                record_audit(
+                    "appointment.created",
+                    request=request,
+                    barbershop=barbershop,
+                    details={"appointment_id": appointment.pk, "service_id": service.pk, "barber_id": chosen_barber.pk},
+                )
+                from notifications.services import enqueue_notification
+
+                enqueue_notification(
+                    channel="whatsapp",
+                    recipient=client.phone,
+                    template="appointment_confirmation",
+                    payload={"appointment": timezone.localtime(starts_at, shop_timezone).strftime("%d/%m/%Y às %H:%M"), "service": service.name},
+                    idempotency_key=f"appointment-confirmation:{appointment.pk}",
+                    barbershop=barbershop,
                 )
                 transaction.on_commit(
                     lambda: publish_availability_change(
@@ -310,6 +386,7 @@ class StaffAppointmentStatusView(APIView):
             )
             serializer.is_valid(raise_exception=True)
             data = serializer.validated_data
+            previous_status = appointment.status
             next_status = data.get("status", appointment.status)
 
             if next_status == Appointment.Status.COMPLETED:
@@ -393,6 +470,14 @@ class StaffAppointmentStatusView(APIView):
                 appointment.status = next_status
                 appointment.save(update_fields=["status"])
 
+            if next_status != previous_status:
+                record_audit(
+                    "appointment.status_changed",
+                    request=request,
+                    barbershop=membership.barbershop,
+                    details={"appointment_id": appointment.pk, "from": previous_status, "to": next_status},
+                )
+
             service_date = appointment.starts_at.astimezone(
                 ZoneInfo(membership.barbershop.timezone)
             ).date().isoformat()
@@ -418,21 +503,38 @@ class BarberTeamView(APIView):
         members = Membership.objects.filter(
             barbershop=manager.barbershop, role=Membership.Role.BARBER
         ).select_related("user")
+        stats = {
+            row["barber_id"]: row
+            for row in Appointment.objects.filter(barbershop=manager.barbershop)
+            .values("barber_id")
+            .annotate(
+                appointment_count=Count("id"),
+                rating_average=Avg("rating"),
+                rating_count=Count("rating"),
+            )
+        }
+        now = timezone.now()
         return Response(
-            [
-                {
-                    "id": member.pk,
-                    "name": member.user.get_full_name() or member.user.username,
-                    "username": member.user.username,
-                    "is_active": member.is_active and member.user.is_active,
-                    "appointment_count": member.appointments.count(),
-                    "rating_average": member.appointments.filter(
-                        rating__isnull=False
-                    ).aggregate(average=Avg("rating"))["average"],
-                    "rating_count": member.appointments.filter(rating__isnull=False).count(),
-                }
-                for member in members
-            ]
+            {
+                "barber_limit": manager.barbershop.subscription.plan.barber_limit,
+                "members": [
+                    {
+                        "id": member.pk,
+                        "name": member.user.get_full_name() or member.user.username,
+                        "username": member.user.username,
+                        "is_active": (
+                            member.is_active
+                            and member.user.is_active
+                            and (member.starts_at is None or member.starts_at <= now)
+                            and (member.expires_at is None or member.expires_at > now)
+                        ),
+                        "appointment_count": stats.get(member.pk, {}).get("appointment_count", 0),
+                        "rating_average": stats.get(member.pk, {}).get("rating_average"),
+                        "rating_count": stats.get(member.pk, {}).get("rating_count", 0),
+                    }
+                    for member in members
+                ],
+            }
         )
 
     def post(self, request, slug):
@@ -442,6 +544,19 @@ class BarberTeamView(APIView):
         name_parts = serializer.validated_data["name"].split(maxsplit=1)
         try:
             with transaction.atomic():
+                barber_limit = manager.barbershop.subscription.plan.barber_limit
+                now = timezone.now()
+                active_barbers = Membership.objects.filter(
+                    barbershop=manager.barbershop,
+                    role=Membership.Role.BARBER,
+                    is_active=True,
+                    user__is_active=True,
+                ).filter(
+                    (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+                    & (Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+                ).count()
+                if barber_limit is not None and active_barbers >= barber_limit:
+                    raise ValidationError({"detail": f"O plano atual permite até {barber_limit} barbeiro(s)."})
                 user = get_user_model().objects.create_user(
                     username=serializer.validated_data["username"],
                     first_name=name_parts[0],
@@ -468,6 +583,12 @@ class BarberTeamView(APIView):
                         ends_at=closes_at,
                         is_off=business_hour.is_closed,
                     )
+                record_audit(
+                    "barber.created",
+                    request=request,
+                    barbershop=manager.barbershop,
+                    details={"membership_id": member.pk, "username": user.username},
+                )
         except IntegrityError as error:
             raise ValidationError({"username": "Não foi possível criar esse usuário."}) from error
         return Response(
@@ -501,11 +622,32 @@ class BarberTeamMemberView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         if "is_active" in data:
+            if data["is_active"] and not member.is_active and member.user.is_active:
+                barber_limit = manager.barbershop.subscription.plan.barber_limit
+                now = timezone.now()
+                active_barbers = Membership.objects.filter(
+                    barbershop=manager.barbershop,
+                    role=Membership.Role.BARBER,
+                    is_active=True,
+                    user__is_active=True,
+                ).exclude(pk=member.pk).filter(
+                    (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+                    & (Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+                ).count()
+                if barber_limit is not None and active_barbers >= barber_limit:
+                    raise ValidationError({"detail": f"O plano atual permite até {barber_limit} barbeiro(s)."})
             member.is_active = data["is_active"]
             member.save(update_fields=["is_active"])
         if "password" in data:
             member.user.set_password(data["password"])
             member.user.save(update_fields=["password"])
+        if "is_active" in data:
+            record_audit(
+                "barber.activation_changed" if member.is_active else "barber.deactivated",
+                request=request,
+                barbershop=manager.barbershop,
+                details={"membership_id": member.pk, "is_active": member.is_active},
+            )
         return Response(
             {
                 "id": member.pk,
@@ -552,6 +694,7 @@ class StaffServiceDetailView(APIView):
         service = get_object_or_404(
             Service, pk=service_id, barbershop=manager.barbershop
         )
+        previous_price = service.price
         if "price" in request.data:
             try:
                 price = Decimal(str(request.data["price"]))
@@ -571,6 +714,13 @@ class StaffServiceDetailView(APIView):
                 service.save()
         else:
             service.save()
+        if service.price != previous_price:
+            record_audit(
+                "service.price_changed",
+                request=request,
+                barbershop=manager.barbershop,
+                details={"service_id": service.pk, "from": str(previous_price), "to": str(service.price)},
+            )
         return Response(
             {
                 "id": service.pk,
@@ -586,21 +736,29 @@ class StaffServiceDetailView(APIView):
 class ClientLoginView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_scope = "login"
 
     def post(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
-        require_shop_subscription(barbershop)
         phone = "".join(character for character in str(request.data.get("phone", "")) if character.isdigit())
         password = str(request.data.get("password", ""))
-        client = Client.objects.filter(barbershop=barbershop, phone=phone).first()
-        if not client or not client.password_hash or not check_password(
-            password, client.password_hash
-        ):
-            raise AuthenticationFailed("Telefone ou senha inválidos.")
+        account = CustomerAccount.objects.filter(phone=phone).first()
+        if account and account.password_hash and check_password(password, account.password_hash):
+            token = AccessToken()
+            token["customer_id"] = account.pk
+            return Response({"access": str(token), "name": account.name, "shop_name": barbershop.name})
+
+        # Accept legacy shop-scoped accounts during migration or when a phone
+        # number was already registered with different passwords in old shops.
+        client = Client.objects.select_related("account").filter(
+            barbershop=barbershop, phone=phone
+        ).first()
+        if not client or not client.password_hash or not check_password(password, client.password_hash):
+            raise AuthenticationFailed("Telefone ou senha invalidos.")
         token = AccessToken()
         token["client_id"] = client.pk
         token["shop_id"] = barbershop.pk
-        return Response({"access": str(token), "name": client.name})
+        return Response({"access": str(token), "name": client.name, "shop_name": barbershop.name})
 
 
 class ClientPortalView(APIView):
@@ -609,29 +767,72 @@ class ClientPortalView(APIView):
 
     def get(self, request, slug):
         barbershop = get_object_or_404(Barbershop, slug=slug, is_active=True)
-        require_shop_subscription(barbershop)
-        client = request.user
-        if client.barbershop_id != barbershop.pk:
-            raise PermissionDenied("Esta conta não pertence a esta barbearia.")
-        appointments = (
-            Appointment.objects.filter(barbershop=barbershop, client=client)
-            .select_related("service", "barber__user")
+        principal = request.user
+        if isinstance(principal, CustomerAccount):
+            account = principal
+            client = Client.objects.filter(barbershop=barbershop, account=account).first()
+            if client is None:
+                client = Client.objects.filter(barbershop=barbershop, phone=account.phone).first()
+                if client:
+                    client.account = account
+                    client.save(update_fields=["account"])
+            appointments = Appointment.objects.filter(client__account=account)
+            customer_name = account.name
+            customer_phone = account.phone
+        else:
+            client = principal
+            account = client.account
+            appointments = (
+                Appointment.objects.filter(client__account=account)
+                if account else Appointment.objects.filter(client=client)
+            )
+            customer_name = account.name if account else client.name
+            customer_phone = account.phone if account else client.phone
+
+        appointment_list = list(
+            appointments.select_related("barbershop", "service", "barber__user")
             .order_by("-starts_at")
         )
-        last_stamp = LoyaltyStamp.objects.filter(client=client).order_by(
-            "-cycle_number", "-stamp_number"
-        ).first()
+        local_client = client
+        last_stamp = (
+            LoyaltyStamp.objects.filter(client=local_client)
+            .order_by("-cycle_number", "-stamp_number")
+            .first()
+            if local_client else None
+        )
         cycle_number = last_stamp.cycle_number if last_stamp else 1
-        card_stamps = LoyaltyStamp.objects.filter(
-            client=client, cycle_number=cycle_number
-        ).select_related("appointment__service", "appointment__barber__user")
+        card_stamps = (
+            LoyaltyStamp.objects.filter(client=local_client, cycle_number=cycle_number)
+            .select_related("appointment__service", "appointment__barber__user")
+            if local_client else LoyaltyStamp.objects.none()
+        )
+        completed = [appointment for appointment in appointment_list if appointment.status == Appointment.Status.COMPLETED]
+        total_spent = sum(
+            (
+                max(
+                    Decimal("0.00"),
+                    (appointment.amount_received or Decimal("0.00")) - appointment.change_due,
+                )
+                for appointment in completed
+                if appointment.payment_status == Appointment.PaymentStatus.PAID
+            ),
+            Decimal("0.00"),
+        )
+        available_shops = Barbershop.objects.filter(
+            is_active=True, subscription__ends_at__gt=timezone.now()
+        ).values("name", "slug", "address")
+
         return Response(
             {
-                "name": client.name,
-                "phone": client.phone,
-                "loyalty_stamps": client.loyalty_stamps,
-                "loyalty_rewards": client.loyalty_rewards,
+                "name": customer_name,
+                "phone": customer_phone,
+                "shop_name": barbershop.name,
+                "loyalty_stamps": local_client.loyalty_stamps if local_client else 0,
+                "loyalty_rewards": local_client.loyalty_rewards if local_client else 0,
                 "loyalty_cycle": cycle_number,
+                "total_cuts": len(completed),
+                "total_spent": str(total_spent),
+                "shops": list(available_shops),
                 "loyalty_card": [
                     {
                         "number": stamp.stamp_number,
@@ -651,16 +852,17 @@ class ClientPortalView(APIView):
                         "service": appointment.service.name,
                         "barber": appointment.barber.user.get_full_name()
                         or appointment.barber.user.username,
-                        "price": appointment.price_at_booking
-                        or appointment.service.price,
+                        "price": appointment.price_at_booking or appointment.service.price,
                         "payment_method": appointment.get_payment_method_display(),
                         "payment_status": appointment.get_payment_status_display(),
                         "change_due": appointment.change_due,
                         "loyalty_redeemed": appointment.loyalty_redeemed,
                         "rating": appointment.rating,
                         "review": appointment.review,
+                        "shop_name": appointment.barbershop.name,
+                        "shop_slug": appointment.barbershop.slug,
                     }
-                    for appointment in appointments
+                    for appointment in appointment_list
                 ],
             }
         )
@@ -671,11 +873,12 @@ class ClientRatingView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, appointment_id):
-        appointment = get_object_or_404(
-            Appointment.objects.select_related("client"),
-            pk=appointment_id,
-            client=request.user,
-        )
+        appointments = Appointment.objects.select_related("client")
+        if isinstance(request.user, CustomerAccount):
+            appointments = appointments.filter(client__account=request.user)
+        else:
+            appointments = appointments.filter(client=request.user)
+        appointment = get_object_or_404(appointments, pk=appointment_id)
         if appointment.status != Appointment.Status.COMPLETED:
             raise ValidationError({"detail": "Avalie depois que o atendimento for concluído."})
         try:

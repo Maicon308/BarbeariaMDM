@@ -18,6 +18,8 @@ type CustomerAppointment = {
   loyalty_redeemed: boolean;
   rating: number | null;
   review: string;
+  shop_name: string;
+  shop_slug: string;
 };
 
 type LoyaltyStampData = { number: number; date: string; service: string; barber: string };
@@ -25,9 +27,13 @@ type LoyaltyStampData = { number: number; date: string; service: string; barber:
 type CustomerData = {
   name: string;
   phone: string;
+  shop_name: string;
   loyalty_stamps: number;
   loyalty_rewards: number;
   loyalty_cycle: number;
+  total_cuts: number;
+  total_spent: string;
+  shops: { name: string; slug: string; address: string }[];
   loyalty_card: LoyaltyStampData[];
   appointments: CustomerAppointment[];
 };
@@ -179,11 +185,13 @@ export function CustomerDashboard() {
   return (
     <main className="staff-screen min-h-screen">
       <header className="staff-header">
-        <Link className="portal-brand" to={`/?barbearia=${encodeURIComponent(slug)}`}><span className="brand-mark"><Scissors size={20} /></span><span><strong>Barbearia</strong><small>ÁREA DO CLIENTE</small></span></Link>
+        <Link className="portal-brand" to={`/?barbearia=${encodeURIComponent(slug)}`}><span className="brand-mark"><Scissors size={20} /></span><span><strong>{data?.shop_name || "Barbearia"}</strong><small>ÁREA DO CLIENTE</small></span></Link>
         <div className="staff-header-user"><span className="staff-user-name"><UserRound size={15} />{data?.name}</span><button type="button" className="logout-button" onClick={signOut} aria-label="Sair"><LogOut size={17} /></button></div>
       </header>
       <section className="staff-content customer-content">
         <div className="staff-title-row"><div><p className="eyebrow"><Scissors size={14} /> SUA CONTA</p><h1>Olá, {data?.name.split(" ")[0]}.</h1><p className="staff-subtitle">Seus horários e seu histórico ficam reunidos aqui.</p></div><button className="refresh-button customer-book-link" type="button" aria-expanded={bookingOpen} onClick={() => setBookingOpen((open) => !open)}>{bookingOpen ? "Fechar agendamento" : data?.appointments.length ? "Agendar outro corte" : "Agendar primeiro corte"}</button></div>
+        <div className="customer-summary-grid"><article><span>CORTES REALIZADOS</span><strong>{data?.total_cuts ?? 0}</strong></article><article><span>TOTAL GASTO NA PLATAFORMA</span><strong>{money(data?.total_spent || "0")}</strong></article><article><span>HISTORICO COMPLETO</span><strong>{data?.appointments.length ?? 0}<small> atendimentos</small></strong></article></div>
+        <section className="customer-network-shops"><div className="section-heading"><div><p className="eyebrow">REDE BARBEARIA MDM</p><h2>Agende em outra barbearia</h2></div><span>{data?.shops.length ?? 0} unidades</span></div><div className="customer-network-grid">{data?.shops.map((shop) => <Link className={shop.slug === slug ? "customer-network-shop current" : "customer-network-shop"} key={shop.slug} to={`/cliente/${encodeURIComponent(shop.slug)}`}><strong>{shop.name}</strong><span>{shop.address || "Ver servicos e horarios"}</span><small>{shop.slug === slug ? "Cartao fidelidade desta unidade" : "Agendar atendimento"} <ArrowRight size={13} /></small></Link>)}</div></section>
         {bookingOpen && <CustomerBookingForm
           slug={slug}
           onClose={() => setBookingOpen(false)}
@@ -208,7 +216,7 @@ export function CustomerDashboard() {
           {!data?.appointments.length ? <div className="staff-empty"><CalendarDays size={24} /><strong>Você ainda não tem atendimentos</strong><span>Escolha um horário para começar.</span></div> : data.appointments.map((appointment) => (
             <article className="customer-appointment" key={appointment.id}>
               <div className="customer-appointment-date"><Clock3 size={16} /><strong>{formatDate(appointment.starts_at)}</strong></div>
-              <div><strong>{appointment.service}</strong><span>Com {appointment.barber}</span></div>
+              <div><strong>{appointment.service}</strong><span>Com {appointment.barber}</span><Link to={`/cliente/${encodeURIComponent(appointment.shop_slug)}`}>{appointment.shop_name}</Link></div>
               <div><span className={statusClassName(appointment.status)}>{statusNames[appointment.status] || appointment.status}</span><span>{appointment.payment_status}{appointment.payment_method ? ` · ${appointment.payment_method}` : ""}</span></div>
               <div><strong>{appointment.loyalty_redeemed ? "Corte fidelidade" : money(appointment.price)}</strong>{Number(appointment.change_due) > 0 && <span>Troco: {money(appointment.change_due)}</span>}</div>
               {appointment.status === "completed" && <ReviewForm appointment={appointment} onSave={saveRating} />}

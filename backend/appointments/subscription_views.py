@@ -18,6 +18,7 @@ from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.views import APIView
 
 from .models import (
@@ -29,6 +30,7 @@ from .models import (
     SubscriptionOrder,
     SubscriptionPlan,
 )
+from .audit import record_audit
 
 
 logger = logging.getLogger(__name__)
@@ -102,6 +104,7 @@ def plan_payload(plan):
         "name": plan.name,
         "duration_days": plan.duration_days,
         "price": str(plan.price),
+        "barber_limit": plan.barber_limit,
         "is_trial": plan.is_trial,
         "is_active": plan.is_active,
     }
@@ -160,12 +163,19 @@ class PublicPlansView(APIView):
 
     def get(self, request):
         plans = SubscriptionPlan.objects.filter(is_active=True)
-        return Response({"plans": [plan_payload(plan) for plan in plans], "pix": pix_payload()})
+        from billing.providers.banco_inter import is_configured
+
+        return Response({
+            "plans": [plan_payload(plan) for plan in plans],
+            "pix": pix_payload(),
+            "inter_pix_enabled": is_configured(),
+        })
 
 
 class ShopOnboardingView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_scope = "shop_registration"
 
     def post(self, request):
         data = request.data
@@ -220,6 +230,7 @@ class ShopOnboardingView(APIView):
             Membership.objects.create(
                 barbershop=shop, user=user, role=Membership.Role.OWNER, is_active=True
             )
+            refresh = RefreshToken.for_user(user)
             if plan.is_trial:
                 now = timezone.now()
                 ShopSubscription.objects.create(
@@ -230,7 +241,10 @@ class ShopOnboardingView(APIView):
                     ends_at=now + timedelta(days=plan.duration_days),
                 )
                 return Response(
-                    {"shop_slug": shop.slug, "trial_started": True, "message": "Seu teste de 7 dias começou. Entre para configurar a barbearia."},
+                    {"shop_slug": shop.slug,
+                "shop_name": shop.name,
+                "access": str(refresh.access_token),
+                "refresh": str(refresh), "trial_started": True, "message": "Seu teste de 7 dias começou. Entre para configurar a barbearia."},
                     status=status.HTTP_201_CREATED,
                 )
 
@@ -240,6 +254,9 @@ class ShopOnboardingView(APIView):
         return Response(
             {
                 "shop_slug": shop.slug,
+                "shop_name": shop.name,
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
                 "trial_started": False,
                 "order": {"id": order.pk, "status": order.status, "amount": str(order.amount)},
                 "pix": pix_payload(),
@@ -250,19 +267,145 @@ class ShopOnboardingView(APIView):
         )
 
 
+def unique_shop_slug(value, *, exclude_id=None):
+    base = slugify(value)[:80].strip("-") or "barbearia"
+    candidate = base
+    suffix = 2
+    while Barbershop.objects.filter(slug=candidate).exclude(pk=exclude_id).exists():
+        ending = f"-{suffix}"
+        candidate = f"{base[:80 - len(ending)]}{ending}"
+        suffix += 1
+    return candidate
+
+
+class PublicShopSlugAvailabilityView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "slug_check"
+
+    def get(self, request):
+        raw = str(request.query_params.get("slug", request.query_params.get("name", "")))
+        candidate = slugify(raw)[:80].strip("-")
+        if len(candidate) < 2:
+            return Response({"slug": candidate, "available": False, "suggested_slug": ""})
+        available = not Barbershop.objects.filter(slug=candidate).exists()
+        return Response({
+            "slug": candidate,
+            "available": available,
+            "suggested_slug": candidate if available else unique_shop_slug(candidate),
+        })
+
+
+class PublicShopRegistrationView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "shop_registration"
+
+    def post(self, request):
+        data = request.data
+        name = str(data.get("name", "")).strip()[:120]
+        owner_name = str(data.get("owner_name", "")).strip()[:120]
+        email = str(data.get("email", "")).strip().lower()
+        username = str(data.get("username", "")).strip()[:150]
+        password = str(data.get("password", ""))
+        phone = "".join(character for character in str(data.get("phone", "")) if character.isdigit())[:20]
+        address = str(data.get("address", "")).strip()[:255]
+        requested_slug = slugify(str(data.get("slug", "") or name))[:80].strip("-")
+        if len(name) < 2 or len(owner_name) < 2 or len(username) < 3:
+            raise ValidationError({"detail": "Informe a barbearia, o responsÃ¡vel e um usuÃ¡rio vÃ¡lidos."})
+        if len(requested_slug) < 2:
+            requested_slug = slugify(name)[:80].strip("-") or "barbearia"
+        try:
+            validate_email(email)
+        except DjangoValidationError as error:
+            raise ValidationError({"email": "Informe um e-mail vÃ¡lido."}) from error
+        if len(phone) < 8:
+            raise ValidationError({"phone": "Informe um telefone com DDD."})
+        if len(password) < 8:
+            raise ValidationError({"password": "A senha deve ter pelo menos 8 caracteres."})
+        user_model = get_user_model()
+        if user_model.objects.filter(username=username).exists():
+            raise ValidationError({"username": "Esse usuÃ¡rio jÃ¡ estÃ¡ em uso."})
+        try:
+            password_validation.validate_password(password)
+        except DjangoValidationError as error:
+            raise ValidationError({"password": list(error.messages)}) from error
+        plan = get_object_or_404(SubscriptionPlan, code=SubscriptionPlan.Code.TRIAL_7, is_active=True)
+        name_parts = owner_name.split(maxsplit=1)
+
+        for attempt in range(5):
+            slug = unique_shop_slug(requested_slug if attempt == 0 else f"{requested_slug}-{attempt + 1}")
+            try:
+                with transaction.atomic():
+                    user = user_model.objects.create_user(
+                        username=username,
+                        email=email,
+                        first_name=name_parts[0],
+                        last_name=name_parts[1] if len(name_parts) > 1 else "",
+                        password=password,
+                    )
+                    shop = Barbershop.objects.create(
+                        name=name,
+                        slug=slug,
+                        phone=phone,
+                        address=address,
+                    )
+                    Membership.objects.create(
+                        barbershop=shop,
+                        user=user,
+                        role=Membership.Role.OWNER,
+                        is_active=True,
+                    )
+                    now = timezone.now()
+                    ShopSubscription.objects.create(
+                        barbershop=shop,
+                        plan=plan,
+                        source=ShopSubscription.Source.TRIAL,
+                        starts_at=now,
+                        ends_at=now + timedelta(days=7),
+                    )
+                    refresh = RefreshToken.for_user(user)
+                break
+            except IntegrityError as error:
+                if user_model.objects.filter(username=username).exists():
+                    raise ValidationError({"username": "Esse usuÃ¡rio jÃ¡ estÃ¡ em uso."}) from error
+                if attempt == 4:
+                    raise ValidationError({"slug": "NÃ£o foi possÃ­vel reservar um identificador. Tente novamente."}) from error
+        record_audit(
+            "shop.created",
+            request=request,
+            barbershop=shop,
+            actor=user,
+            details={"slug": shop.slug, "trial_days": 7},
+        )
+        return Response(
+            {
+                "shop_slug": shop.slug,
+                "shop_name": shop.name,
+                "trial_started": True,
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "message": "Seu teste gratuito de 7 dias comeÃ§ou.",
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class OwnerSubscriptionView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_scope = "pix_charge"
 
     def get(self, request, slug):
         member = owner_membership(request, slug)
         shop = member.barbershop
-        shop_orders = shop.subscription_orders.select_related("plan").filter(
+        shop_orders = shop.subscription_orders.select_related("plan").prefetch_related("pix_charge").filter(
             status__in=[SubscriptionOrder.Status.PENDING, SubscriptionOrder.Status.PAID]
         )[:10]
         return Response(
             {
                 "subscription": subscription_payload(shop),
                 "owner_email": member.user.email,
+                "shop_name": shop.name,
                 "plans": [
                     plan_payload(plan)
                     for plan in SubscriptionPlan.objects.filter(is_active=True, is_trial=False, price__gt=0)
@@ -280,11 +423,23 @@ class OwnerSubscriptionView(APIView):
                         "paid_at": order.paid_at,
                         "email_sent_at": order.email_sent_at,
                         "email_delivery_error": order.email_delivery_error,
+                        "pix_copy_paste": getattr(getattr(order, "pix_charge", None), "pix_copy_paste", ""),
+                        "qr_code_data_url": self._order_qr(order),
+                        "charge_status": getattr(getattr(order, "pix_charge", None), "status", ""),
                     }
                     for order in shop_orders
                 ],
             }
         )
+
+    @staticmethod
+    def _order_qr(order):
+        charge = getattr(order, "pix_charge", None)
+        if not charge or not charge.pix_copy_paste:
+            return ""
+        from billing.services import qr_code_data_url
+
+        return qr_code_data_url(charge.pix_copy_paste)
 
     def post(self, request, slug):
         member = owner_membership(request, slug)
@@ -307,6 +462,30 @@ class OwnerSubscriptionView(APIView):
             barbershop=member.barbershop,
             plan=plan,
             amount=plan.price,
+        )
+        from billing.providers.banco_inter import InterApiError, is_configured
+
+        if is_configured():
+            from billing.services import charge_payload, create_pix_charge
+
+            try:
+                charge = create_pix_charge(order, request=request)
+            except InterApiError as error:
+                logger.exception("Falha ao criar Pix order_id=%s", order.pk)
+                return Response({"detail": str(error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            return Response(
+                {
+                    **charge_payload(charge),
+                    "email_delivery_ready": email_delivery_ready(),
+                    "message": "Pague pelo QR Code ou código Pix; a assinatura será ativada automaticamente.",
+                },
+                status=status.HTTP_201_CREATED,
+            )
+        record_audit(
+            "billing.order.created",
+            request=request,
+            barbershop=member.barbershop,
+            details={"order_id": order.pk, "plan_code": plan.code, "amount": str(order.amount), "provider": "manual"},
         )
         return Response(
             {
@@ -364,6 +543,12 @@ class OwnerLicenseActivationView(APIView):
             key.activated_at = now
             key.is_active = False
             key.save(update_fields=["activated_by", "activated_at", "is_active"])
+            record_audit(
+                "subscription.license.activated",
+                request=request,
+                barbershop=member.barbershop,
+                details={"plan_code": key.plan.code, "license_hint": key.key_hint},
+            )
         return Response({"subscription": subscription_payload(member.barbershop), "message": "Plano ativado com sucesso."})
 
 
@@ -378,7 +563,16 @@ class PlatformAdminMixin:
 class PlatformPlansView(PlatformAdminMixin, APIView):
     def get(self, request):
         self.check_admin(request)
-        return Response([plan_payload(plan) for plan in SubscriptionPlan.objects.all()])
+        current_codes = [
+            SubscriptionPlan.Code.TRIAL_7,
+            SubscriptionPlan.Code.STARTER,
+            SubscriptionPlan.Code.PRO,
+            SubscriptionPlan.Code.MASTER,
+        ]
+        return Response([
+            plan_payload(plan)
+            for plan in SubscriptionPlan.objects.filter(code__in=current_codes)
+        ])
 
 
 class PlatformPlanDetailView(PlatformAdminMixin, APIView):
@@ -399,6 +593,11 @@ class PlatformPlanDetailView(PlatformAdminMixin, APIView):
         else:
             plan.is_active = False
         plan.save(update_fields=["price", "is_active"])
+        record_audit(
+            "platform.plan.changed",
+            request=request,
+            details={"plan_code": plan.code, "price": str(plan.price), "is_active": plan.is_active},
+        )
         return Response(plan_payload(plan))
 
 
@@ -464,6 +663,12 @@ class PlatformOrderApproveView(PlatformAdminMixin, APIView):
             order.status = SubscriptionOrder.Status.PAID
             order.paid_at = timezone.now()
             order.save(update_fields=["status", "paid_at"])
+            record_audit(
+                "billing.manual_order.approved",
+                request=request,
+                barbershop=order.barbershop,
+                details={"order_id": order.pk, "plan_code": order.plan.code, "amount": str(order.amount)},
+            )
         email_sent, email_mode, email_error = send_activation_email(order, owner, code)
         order.email_sent_at = timezone.now() if email_sent else None
         order.email_delivery_error = email_error
@@ -506,6 +711,12 @@ class PlatformOrderResendView(PlatformAdminMixin, APIView):
                 previous_key.order = None
                 previous_key.save(update_fields=["is_active", "order"])
             code = issue_license_key(order.plan, assigned_to=order.barbershop, order=order)
+            record_audit(
+                "billing.license.resent",
+                request=request,
+                barbershop=order.barbershop,
+                details={"order_id": order.pk, "plan_code": order.plan.code},
+            )
 
         email_sent, email_mode, email_error = send_activation_email(order, owner, code)
         order.email_sent_at = timezone.now() if email_sent else None

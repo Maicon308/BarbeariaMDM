@@ -208,6 +208,18 @@
 .portal-brand strong { display: block; font: 500 17px Georgia, serif; }
 .portal-brand small { display: block; margin-top: 4px; color: #c69b5a; font-size: 8px; font-weight: 700; letter-spacing: 2px; }
 .customer-content { max-width: 980px; }
+.customer-summary-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin: 16px 0; }
+.customer-summary-grid article { display: grid; gap: 8px; padding: 16px; border: 1px solid #35342f; background: #191916; }
+.customer-summary-grid article > span { color: #9a958a; font-size: 8px; letter-spacing: .12em; }
+.customer-summary-grid article > strong { color: #e1bd7b; font: 400 24px Georgia,serif; }
+.customer-summary-grid article small { color: #928e84; font: 10px Arial,sans-serif; }
+.customer-network-shops { margin: 16px 0; border: 1px solid #35342f; background: #191916; }
+.customer-network-shops .section-heading { padding-bottom: 12px; }
+.customer-network-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(210px,1fr)); gap: 8px; padding: 0 18px 18px; }
+.customer-network-shop { display: grid; gap: 7px; padding: 13px; border: 1px solid #3b3933; background: #141412; color: #eeeae2; text-decoration: none; }
+.customer-network-shop.current { border-color: #80643f; background: #211d16; }
+.customer-network-shop > span { color: #969188; font-size: 9px; }
+.customer-network-shop > small { display: flex; align-items: center; justify-content: space-between; color: #dfbd83; font-size: 8px; }
 .customer-book-link { text-decoration: none; }
 .customer-booking-panel { margin: 18px 0; border: 1px solid #5f4b2d; background: radial-gradient(ellipse at 92% 0%, #c69b5a12, transparent 45%), #191916; }
 .customer-booking-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px; border-bottom: 1px solid #302f2b; }
@@ -324,6 +336,7 @@
 
 @media (max-width: 780px) {
   .team-columns { grid-template-columns: 1fr; }
+  .customer-summary-grid { grid-template-columns: 1fr; }
   .customer-appointment { grid-template-columns: 1fr 1fr; }
   .customer-appointment > div:last-child { justify-items: start; }
   .customer-booking-form { grid-template-columns: 1fr; }

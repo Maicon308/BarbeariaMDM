@@ -34,18 +34,19 @@ class Command(BaseCommand):
             },
         )
         plans = {}
-        for code, name, days, trial, active, order in (
-            (SubscriptionPlan.Code.TRIAL_7, "Teste grátis · 7 dias", 7, True, True, 0),
-            (SubscriptionPlan.Code.MONTHS_6, "Plano semestral · 6 meses", 183, False, False, 1),
-            (SubscriptionPlan.Code.YEAR_1, "Plano anual · 1 ano", 365, False, False, 2),
-            (SubscriptionPlan.Code.YEARS_3, "Plano trienal · 3 anos", 1095, False, False, 3),
+        for code, name, days, price, barber_limit, trial, active, order in (
+            (SubscriptionPlan.Code.TRIAL_7, "Teste grátis · 7 dias", 7, "0.00", 1, True, True, 0),
+            (SubscriptionPlan.Code.STARTER, "Starter", 30, "49.90", 1, False, True, 1),
+            (SubscriptionPlan.Code.PRO, "Pro", 30, "89.90", 5, False, True, 2),
+            (SubscriptionPlan.Code.MASTER, "Master", 30, "149.90", None, False, True, 3),
         ):
             plan, _ = SubscriptionPlan.objects.get_or_create(
                 code=code,
                 defaults={
                     "name": name,
                     "duration_days": days,
-                    "price": "0.00",
+                    "price": price,
+                    "barber_limit": barber_limit,
                     "is_trial": trial,
                     "is_active": active,
                     "display_order": order,
@@ -56,10 +57,10 @@ class Command(BaseCommand):
         ShopSubscription.objects.get_or_create(
             barbershop=shop,
             defaults={
-                "plan": plans[SubscriptionPlan.Code.YEARS_3],
+                "plan": plans[SubscriptionPlan.Code.MASTER],
                 "source": ShopSubscription.Source.LICENSE,
                 "starts_at": timezone.now(),
-                "ends_at": timezone.now() + timedelta(days=1095),
+                "ends_at": timezone.now() + timedelta(days=30),
             },
         )
         for weekday in range(6):

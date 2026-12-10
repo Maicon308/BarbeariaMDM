@@ -1,10 +1,11 @@
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.contrib.auth.hashers import check_password
+from django.db.models import Avg, Count
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Appointment, Barbershop, Client, Membership, Service
+from .models import Appointment, Barbershop, Client, CustomerAccount, Membership, Service
 
 
 class ServiceSerializer(serializers.ModelSerializer):
@@ -32,19 +33,22 @@ class PublicBarbershopSerializer(serializers.ModelSerializer):
         ).data
 
     def get_barbers(self, barbershop):
-        from django.db.models import Avg, Count
-
         members = Membership.objects.filter(
             barbershop=barbershop,
             role=Membership.Role.BARBER,
             is_active=True,
             user__is_active=True,
         ).select_related("user")
+        ratings = {
+            row["barber_id"]: row
+            for row in Appointment.objects.filter(
+                barbershop=barbershop,
+                rating__isnull=False,
+            ).values("barber_id").annotate(average=Avg("rating"), count=Count("rating"))
+        }
         results = []
         for member in members:
-            rating = member.appointments.filter(rating__isnull=False).aggregate(
-                average=Avg("rating"), count=Count("rating")
-            )
+            rating = ratings.get(member.pk, {})
             results.append(
                 {
                     "id": member.pk,
@@ -71,8 +75,6 @@ class PublicBarbershopSerializer(serializers.ModelSerializer):
         ]
 
     def get_rating_average(self, barbershop):
-        from django.db.models import Avg
-
         value = barbershop.appointments.filter(rating__isnull=False).aggregate(
             average=Avg("rating")
         )["average"]
@@ -155,12 +157,41 @@ class PublicAppointmentSerializer(serializers.Serializer):
         existing_client = Client.objects.filter(
             barbershop=barbershop, phone=attrs["phone"]
         ).first()
-        if existing_client and existing_client.password_hash:
-            authenticated_client = self.context.get("authenticated_client")
-            if existing_client.pk != getattr(authenticated_client, "pk", None) and (
-                not password or not check_password(password, existing_client.password_hash)
-            ):
-                raise serializers.ValidationError(
-                    {"customer_password": "Informe a senha da sua conta de cliente."}
-                )
+        existing_account = CustomerAccount.objects.filter(phone=attrs["phone"]).first()
+        authenticated_account = self.context.get("authenticated_customer")
+        authenticated_client = self.context.get("authenticated_client")
+        account_is_authenticated = existing_account and (
+            existing_account.pk == getattr(authenticated_account, "pk", None)
+        )
+        local_is_authenticated = existing_client and (
+            existing_client.pk == getattr(authenticated_client, "pk", None)
+        )
+        account_password_ok = bool(
+            existing_account
+            and existing_account.password_hash
+            and password
+            and check_password(password, existing_account.password_hash)
+        )
+        local_password_ok = bool(
+            existing_client
+            and existing_client.password_hash
+            and password
+            and check_password(password, existing_client.password_hash)
+        )
+        if existing_account and existing_account.password_hash and not (
+            account_is_authenticated or local_is_authenticated or account_password_ok or local_password_ok
+        ):
+            raise serializers.ValidationError(
+                {"customer_password": "Informe a senha da sua conta de cliente."}
+            )
+        if existing_client and existing_client.password_hash and not (
+            local_is_authenticated or local_password_ok or account_is_authenticated or account_password_ok
+        ):
+            raise serializers.ValidationError(
+                {"customer_password": "Informe a senha da sua conta de cliente."}
+            )
+        if not existing_account and not existing_client and not password and not authenticated_account:
+            raise serializers.ValidationError(
+                {"customer_password": "Crie uma senha para acompanhar seus atendimentos na plataforma."}
+            )
         return attrs

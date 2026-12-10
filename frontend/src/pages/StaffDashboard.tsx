@@ -265,7 +265,7 @@ export default function StaffDashboard() {
     <main className="staff-screen min-h-screen">
       {shop?.role === "owner" && subscription?.show_countdown && <div className="subscription-countdown"><Clock3 size={14} />Seu plano termina em <strong>{subscription.days_remaining} dia(s)</strong><button type="button" onClick={() => navigate(`/assinatura?barbearia=${encodeURIComponent(slug)}`)}>Renovar agora</button></div>}
       <header className="staff-header">
-        <LinkButton onClick={() => navigate(`/barbearia/${encodeURIComponent(slug)}`)} />
+        <LinkButton name={shop?.name || "Barbearia"} onClick={() => navigate(`/barbearia/${encodeURIComponent(slug)}`)} />
         <div className="staff-header-user">
           {shop?.rating_average && <span className="shop-rating-chip">★ {shop.rating_average} <small>({shop.rating_count})</small></span>}
           <span className="staff-user-name"><UserRound size={15} />{shop?.user_name || "Equipe"}</span>
@@ -381,11 +381,11 @@ export default function StaffDashboard() {
   );
 }
 
-function LinkButton({ onClick }: { onClick: () => void }) {
+function LinkButton({ name, onClick }: { name: string; onClick: () => void }) {
   return (
     <button type="button" className="staff-brand" onClick={onClick}>
       <span className="brand-mark"><Scissors size={20} /></span>
-      <span><strong>Barbearia</strong><small>GESTÃO</small></span>
+      <span><strong>{name}</strong><small>GESTÃO</small></span>
     </button>
   );
 }

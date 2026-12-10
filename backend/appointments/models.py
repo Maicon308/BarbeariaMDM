@@ -25,6 +25,9 @@ class Barbershop(models.Model):
 class SubscriptionPlan(models.Model):
     class Code(models.TextChoices):
         TRIAL_7 = "trial_7", "Teste de 7 dias"
+        STARTER = "starter", "Starter"
+        PRO = "pro", "Pro"
+        MASTER = "master", "Master"
         MONTHS_6 = "months_6", "6 meses"
         YEAR_1 = "year_1", "1 ano"
         YEARS_3 = "years_3", "3 anos"
@@ -33,6 +36,7 @@ class SubscriptionPlan(models.Model):
     name = models.CharField(max_length=80)
     duration_days = models.PositiveSmallIntegerField()
     price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    barber_limit = models.PositiveSmallIntegerField(null=True, blank=True)
     is_trial = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     display_order = models.PositiveSmallIntegerField(default=0)
@@ -47,6 +51,7 @@ class SubscriptionPlan(models.Model):
 class ShopSubscription(models.Model):
     class Source(models.TextChoices):
         TRIAL = "trial", "Teste gratuito"
+        PIX = "pix", "Pix"
         LICENSE = "license", "Chave de licença"
 
     barbershop = models.OneToOneField(
@@ -141,6 +146,8 @@ class Membership(models.Model):
     )
     role = models.CharField(max_length=12, choices=Role.choices)
     is_active = models.BooleanField(default=True)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["user__first_name", "user__username"]
@@ -154,6 +161,73 @@ class Membership(models.Model):
 
     def __str__(self):
         return f"{self.user} — {self.barbershop} ({self.get_role_display()})"
+
+
+class ChairRentalOffer(models.Model):
+    barbershop = models.OneToOneField(
+        Barbershop, on_delete=models.CASCADE, related_name="chair_rental_offer"
+    )
+    seats_available = models.PositiveSmallIntegerField(default=0)
+    day_price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    week_price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    month_price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    year_price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=False)
+    notes = models.CharField(max_length=500, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(day_price__gte=0), name="chair_offer_day_price_nonnegative"),
+            models.CheckConstraint(condition=Q(week_price__gte=0), name="chair_offer_week_price_nonnegative"),
+            models.CheckConstraint(condition=Q(month_price__gte=0), name="chair_offer_month_price_nonnegative"),
+            models.CheckConstraint(condition=Q(year_price__gte=0), name="chair_offer_year_price_nonnegative"),
+        ]
+
+    def __str__(self):
+        return f"Aluguel de cadeira - {self.barbershop}"
+
+
+class ChairRentalRequest(models.Model):
+    class Period(models.TextChoices):
+        DAY = "day", "Dia"
+        WEEK = "week", "Semana"
+        MONTH = "month", "Mes"
+        YEAR = "year", "Ano"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Aguardando aprovacao"
+        APPROVED = "approved", "Aprovado"
+        REJECTED = "rejected", "Recusado"
+
+    barbershop = models.ForeignKey(
+        Barbershop, on_delete=models.CASCADE, related_name="chair_rental_requests"
+    )
+    barber = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="chair_rental_requests"
+    )
+    period = models.CharField(max_length=8, choices=Period.choices)
+    units = models.PositiveSmallIntegerField(default=1)
+    starts_on = models.DateField()
+    ends_on = models.DateField()
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="decided_chair_rentals",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(ends_on__gte=models.F("starts_on")), name="chair_rental_end_after_start"),
+            models.CheckConstraint(condition=Q(amount__gte=0), name="chair_rental_amount_nonnegative"),
+        ]
+
+    def __str__(self):
+        return f"{self.barber} - {self.barbershop} ({self.starts_on} a {self.ends_on})"
 
 
 class BusinessHour(models.Model):
@@ -234,6 +308,25 @@ class Service(models.Model):
         return f"{self.name} — {self.barbershop}"
 
 
+class CustomerAccount(models.Model):
+    name = models.CharField(max_length=120)
+    phone = models.CharField(max_length=20, unique=True)
+    cpf = models.CharField(max_length=11, blank=True)
+    password_hash = models.CharField(max_length=128, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def is_authenticated(self):
+        return True
+
+    @property
+    def is_anonymous(self):
+        return False
+
+    def __str__(self):
+        return f"{self.name} ({self.phone})"
+
+
 class Client(models.Model):
     barbershop = models.ForeignKey(
         Barbershop, on_delete=models.CASCADE, related_name="clients"
@@ -242,6 +335,10 @@ class Client(models.Model):
     phone = models.CharField(max_length=20)
     cpf = models.CharField(max_length=11, blank=True)
     password_hash = models.CharField(max_length=128, blank=True)
+    account = models.ForeignKey(
+        CustomerAccount, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="shop_profiles",
+    )
     loyalty_stamps = models.PositiveSmallIntegerField(default=0)
     loyalty_rewards = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -328,8 +425,9 @@ class Appointment(models.Model):
     class Meta:
         ordering = ["starts_at"]
         indexes = [
-            models.Index(fields=["barbershop", "starts_at"]),
-            models.Index(fields=["barber", "starts_at"]),
+            models.Index(fields=["barbershop", "starts_at", "status"]),
+            models.Index(fields=["barber", "starts_at", "status"]),
+            models.Index(fields=["starts_at", "status"]),
         ]
         constraints = [
             models.CheckConstraint(
@@ -361,3 +459,34 @@ class LoyaltyStamp(models.Model):
                 name="unique_loyalty_stamp_in_cycle",
             )
         ]
+
+
+class AuditLog(models.Model):
+    barbershop = models.ForeignKey(
+        Barbershop,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="audit_logs",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="barbershop_audit_logs",
+    )
+    action = models.CharField(max_length=80)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["barbershop", "created_at"]),
+            models.Index(fields=["action", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.action} @ {self.created_at:%Y-%m-%d %H:%M}"
