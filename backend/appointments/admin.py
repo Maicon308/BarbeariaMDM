@@ -16,6 +16,10 @@ from .models import (
     SubscriptionPlan,
 )
 
+admin.site.site_header = "Barbearia MDM — Administração"
+admin.site.site_title = "Barbearia MDM"
+admin.site.index_title = "Gestão da plataforma"
+
 
 class BusinessHourInline(admin.TabularInline):
     model = BusinessHour
@@ -63,6 +67,7 @@ class ClientAdmin(admin.ModelAdmin):
     list_display = ["name", "phone", "barbershop", "created_at"]
     list_filter = ["barbershop"]
     search_fields = ["name", "phone"]
+    exclude = ["password_hash"]
 
 
 @admin.register(SubscriptionPlan)

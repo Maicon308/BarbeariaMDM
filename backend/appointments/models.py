@@ -5,13 +5,13 @@ from django.db.models import Q
 
 
 class Barbershop(models.Model):
-    name = models.CharField(max_length=120)
-    slug = models.SlugField(max_length=80, unique=True)
-    phone = models.CharField(max_length=20, blank=True)
-    address = models.CharField(max_length=255, blank=True)
-    timezone = models.CharField(max_length=64, default="America/Sao_Paulo")
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    name = models.CharField("Nome", max_length=120)
+    slug = models.SlugField("Endereço público", max_length=80, unique=True)
+    phone = models.CharField("Telefone", max_length=20, blank=True)
+    address = models.CharField("Endereço", max_length=255, blank=True)
+    timezone = models.CharField("Fuso horário", max_length=64, default="America/Sao_Paulo")
+    is_active = models.BooleanField("Ativa", default=True)
+    created_at = models.DateTimeField("Criada em", auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
@@ -32,17 +32,19 @@ class SubscriptionPlan(models.Model):
         YEAR_1 = "year_1", "1 ano"
         YEARS_3 = "years_3", "3 anos"
 
-    code = models.CharField(max_length=16, choices=Code.choices, unique=True)
-    name = models.CharField(max_length=80)
-    duration_days = models.PositiveSmallIntegerField()
-    price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
-    barber_limit = models.PositiveSmallIntegerField(null=True, blank=True)
-    is_trial = models.BooleanField(default=False)
-    is_active = models.BooleanField(default=True)
-    display_order = models.PositiveSmallIntegerField(default=0)
+    code = models.CharField("Código", max_length=16, choices=Code.choices, unique=True)
+    name = models.CharField("Nome", max_length=80)
+    duration_days = models.PositiveSmallIntegerField("Duração (dias)")
+    price = models.DecimalField("Preço", max_digits=8, decimal_places=2, default=0)
+    barber_limit = models.PositiveSmallIntegerField("Limite de barbeiros", null=True, blank=True)
+    is_trial = models.BooleanField("Plano de teste", default=False)
+    is_active = models.BooleanField("Ativo", default=True)
+    display_order = models.PositiveSmallIntegerField("Ordem de exibição", default=0)
 
     class Meta:
         ordering = ["display_order", "duration_days"]
+        verbose_name = "plano de assinatura"
+        verbose_name_plural = "planos de assinatura"
 
     def __str__(self):
         return self.name
@@ -55,13 +57,17 @@ class ShopSubscription(models.Model):
         LICENSE = "license", "Chave de licença"
 
     barbershop = models.OneToOneField(
-        Barbershop, on_delete=models.CASCADE, related_name="subscription"
+        Barbershop, on_delete=models.CASCADE, related_name="subscription", verbose_name="barbearia"
     )
-    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT)
-    source = models.CharField(max_length=12, choices=Source.choices)
-    starts_at = models.DateTimeField()
-    ends_at = models.DateTimeField()
-    updated_at = models.DateTimeField(auto_now=True)
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT, verbose_name="plano")
+    source = models.CharField("Origem", max_length=12, choices=Source.choices)
+    starts_at = models.DateTimeField("Início em")
+    ends_at = models.DateTimeField("Término em")
+    updated_at = models.DateTimeField("Atualizada em", auto_now=True)
+
+    class Meta:
+        verbose_name = "assinatura da barbearia"
+        verbose_name_plural = "assinaturas das barbearias"
 
     @property
     def is_active(self):
@@ -95,6 +101,8 @@ class LicenseKey(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "chave de licença"
+        verbose_name_plural = "chaves de licença"
 
     def __str__(self):
         return f"{self.plan} — {self.key_hint}"
@@ -119,6 +127,8 @@ class SubscriptionOrder(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "pedido de assinatura"
+        verbose_name_plural = "pedidos de assinatura"
 
 
 class PlatformBillingSettings(models.Model):
@@ -126,6 +136,10 @@ class PlatformBillingSettings(models.Model):
     pix_recipient = models.CharField(max_length=120, blank=True)
     pix_city = models.CharField(max_length=80, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "configuração de cobrança da plataforma"
+        verbose_name_plural = "configurações de cobrança da plataforma"
 
     def __str__(self):
         return "Configuração de cobrança"
@@ -139,15 +153,15 @@ class Membership(models.Model):
         RECEPTION = "reception", "Recepção"
 
     barbershop = models.ForeignKey(
-        Barbershop, on_delete=models.CASCADE, related_name="memberships"
+        Barbershop, on_delete=models.CASCADE, related_name="memberships", verbose_name="barbearia"
     )
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="barbershop_memberships"
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="barbershop_memberships", verbose_name="usuário"
     )
-    role = models.CharField(max_length=12, choices=Role.choices)
-    is_active = models.BooleanField(default=True)
-    starts_at = models.DateTimeField(null=True, blank=True)
-    expires_at = models.DateTimeField(null=True, blank=True)
+    role = models.CharField("Função", max_length=12, choices=Role.choices)
+    is_active = models.BooleanField("Ativo", default=True)
+    starts_at = models.DateTimeField("Início em", null=True, blank=True)
+    expires_at = models.DateTimeField("Acesso até", null=True, blank=True)
 
     class Meta:
         ordering = ["user__first_name", "user__username"]
@@ -177,6 +191,8 @@ class ChairRentalOffer(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        verbose_name = "oferta de aluguel de cadeira"
+        verbose_name_plural = "ofertas de aluguel de cadeira"
         constraints = [
             models.CheckConstraint(condition=Q(day_price__gte=0), name="chair_offer_day_price_nonnegative"),
             models.CheckConstraint(condition=Q(week_price__gte=0), name="chair_offer_week_price_nonnegative"),
@@ -221,6 +237,8 @@ class ChairRentalRequest(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "solicitação de aluguel de cadeira"
+        verbose_name_plural = "solicitações de aluguel de cadeira"
         constraints = [
             models.CheckConstraint(condition=Q(ends_on__gte=models.F("starts_on")), name="chair_rental_end_after_start"),
             models.CheckConstraint(condition=Q(amount__gte=0), name="chair_rental_amount_nonnegative"),
@@ -244,6 +262,8 @@ class BusinessHour(models.Model):
 
     class Meta:
         ordering = ["weekday"]
+        verbose_name = "horário de funcionamento"
+        verbose_name_plural = "horários de funcionamento"
         constraints = [
             models.UniqueConstraint(
                 fields=["barbershop", "weekday"], name="unique_shop_weekday_hours"
@@ -271,6 +291,8 @@ class BarberHour(models.Model):
 
     class Meta:
         ordering = ["weekday"]
+        verbose_name = "horário do barbeiro"
+        verbose_name_plural = "horários dos barbeiros"
         constraints = [
             models.UniqueConstraint(
                 fields=["membership", "weekday"], name="unique_barber_weekday_hours"
@@ -284,19 +306,22 @@ class BarberHour(models.Model):
 
 class Service(models.Model):
     barbershop = models.ForeignKey(
-        Barbershop, on_delete=models.CASCADE, related_name="services"
+        Barbershop, on_delete=models.CASCADE, related_name="services", verbose_name="barbearia"
     )
-    name = models.CharField(max_length=100)
-    description = models.CharField(max_length=255, blank=True)
+    name = models.CharField("Nome", max_length=100)
+    description = models.CharField("Descrição", max_length=255, blank=True)
     duration_minutes = models.PositiveSmallIntegerField(
+        "Duração (minutos)",
         validators=[MinValueValidator(5), MaxValueValidator(480)]
     )
-    price = models.DecimalField(max_digits=8, decimal_places=2)
-    is_featured = models.BooleanField(default=False)
-    is_active = models.BooleanField(default=True)
+    price = models.DecimalField("Preço", max_digits=8, decimal_places=2)
+    is_featured = models.BooleanField("Em destaque", default=False)
+    is_active = models.BooleanField("Ativo", default=True)
 
     class Meta:
         ordering = ["name"]
+        verbose_name = "serviço"
+        verbose_name_plural = "serviços"
         constraints = [
             models.UniqueConstraint(
                 fields=["barbershop", "name"], name="unique_service_name_per_shop"
@@ -309,11 +334,15 @@ class Service(models.Model):
 
 
 class CustomerAccount(models.Model):
-    name = models.CharField(max_length=120)
-    phone = models.CharField(max_length=20, unique=True)
-    cpf = models.CharField(max_length=11, blank=True)
-    password_hash = models.CharField(max_length=128, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    name = models.CharField("Nome", max_length=120)
+    phone = models.CharField("Telefone", max_length=20, unique=True)
+    cpf = models.CharField("CPF", max_length=11, blank=True)
+    password_hash = models.CharField("Senha do portal", max_length=128, blank=True)
+    created_at = models.DateTimeField("Criada em", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "conta de cliente"
+        verbose_name_plural = "contas de clientes"
 
     @property
     def is_authenticated(self):
@@ -329,19 +358,19 @@ class CustomerAccount(models.Model):
 
 class Client(models.Model):
     barbershop = models.ForeignKey(
-        Barbershop, on_delete=models.CASCADE, related_name="clients"
+        Barbershop, on_delete=models.CASCADE, related_name="clients", verbose_name="barbearia"
     )
-    name = models.CharField(max_length=120)
-    phone = models.CharField(max_length=20)
-    cpf = models.CharField(max_length=11, blank=True)
-    password_hash = models.CharField(max_length=128, blank=True)
+    name = models.CharField("Nome", max_length=120)
+    phone = models.CharField("Telefone", max_length=20)
+    cpf = models.CharField("CPF", max_length=11, blank=True)
+    password_hash = models.CharField("Hash da senha", max_length=128, blank=True)
     account = models.ForeignKey(
         CustomerAccount, on_delete=models.SET_NULL, null=True, blank=True,
-        related_name="shop_profiles",
+        related_name="shop_profiles", verbose_name="conta do cliente",
     )
-    loyalty_stamps = models.PositiveSmallIntegerField(default=0)
-    loyalty_rewards = models.PositiveSmallIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
+    loyalty_stamps = models.PositiveSmallIntegerField("Cortes carimbados", default=0)
+    loyalty_rewards = models.PositiveSmallIntegerField("Recompensas resgatadas", default=0)
+    created_at = models.DateTimeField("Criado em", auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
@@ -350,6 +379,8 @@ class Client(models.Model):
                 fields=["barbershop", "phone"], name="unique_client_phone_per_shop"
             )
         ]
+        verbose_name = "cliente"
+        verbose_name_plural = "clientes"
 
     def __str__(self):
         return f"{self.name} ({self.phone})"
@@ -383,47 +414,56 @@ class Appointment(models.Model):
         PAID = "paid", "Pago"
 
     barbershop = models.ForeignKey(
-        Barbershop, on_delete=models.PROTECT, related_name="appointments"
+        Barbershop, on_delete=models.PROTECT, related_name="appointments", verbose_name="barbearia"
     )
-    client = models.ForeignKey(Client, on_delete=models.PROTECT, related_name="appointments")
-    service = models.ForeignKey(Service, on_delete=models.PROTECT, related_name="appointments")
+    client = models.ForeignKey(Client, on_delete=models.PROTECT, related_name="appointments", verbose_name="cliente")
+    service = models.ForeignKey(Service, on_delete=models.PROTECT, related_name="appointments", verbose_name="serviço")
     barber = models.ForeignKey(
         Membership,
         on_delete=models.PROTECT,
         related_name="appointments",
         limit_choices_to={"role": Membership.Role.BARBER},
+        verbose_name="barbeiro",
     )
-    starts_at = models.DateTimeField()
-    ends_at = models.DateTimeField()
+    starts_at = models.DateTimeField("Início")
+    ends_at = models.DateTimeField("Término")
     price_at_booking = models.DecimalField(
+        "Preço no agendamento",
         max_digits=8, decimal_places=2, null=True, blank=True
     )
     status = models.CharField(
+        "Situação",
         max_length=12, choices=Status.choices, default=Status.BOOKED
     )
     payment_method = models.CharField(
+        "Forma de pagamento",
         max_length=12, choices=PaymentMethod.choices, blank=True
     )
     payment_status = models.CharField(
+        "Situação do pagamento",
         max_length=12, choices=PaymentStatus.choices, default=PaymentStatus.PENDING
     )
     amount_received = models.DecimalField(
+        "Valor recebido",
         max_digits=8, decimal_places=2, null=True, blank=True
     )
-    change_due = models.DecimalField(max_digits=8, decimal_places=2, default=0)
-    loyalty_redeemed = models.BooleanField(default=False)
-    completed_at = models.DateTimeField(null=True, blank=True)
-    paid_at = models.DateTimeField(null=True, blank=True)
+    change_due = models.DecimalField("Troco", max_digits=8, decimal_places=2, default=0)
+    loyalty_redeemed = models.BooleanField("Recompensa de fidelidade resgatada", default=False)
+    completed_at = models.DateTimeField("Concluído em", null=True, blank=True)
+    paid_at = models.DateTimeField("Pago em", null=True, blank=True)
     rating = models.PositiveSmallIntegerField(
+        "Avaliação",
         null=True,
         blank=True,
         validators=[MinValueValidator(1), MaxValueValidator(5)],
     )
-    review = models.CharField(max_length=500, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    review = models.CharField("Comentário", max_length=500, blank=True)
+    created_at = models.DateTimeField("Criado em", auto_now_add=True)
 
     class Meta:
         ordering = ["starts_at"]
+        verbose_name = "agendamento"
+        verbose_name_plural = "agendamentos"
         indexes = [
             models.Index(fields=["barbershop", "starts_at", "status"]),
             models.Index(fields=["barber", "starts_at", "status"]),
@@ -453,6 +493,8 @@ class LoyaltyStamp(models.Model):
 
     class Meta:
         ordering = ["cycle_number", "stamp_number"]
+        verbose_name = "selo de fidelidade"
+        verbose_name_plural = "selos de fidelidade"
         constraints = [
             models.UniqueConstraint(
                 fields=["client", "cycle_number", "stamp_number"],
@@ -483,6 +525,8 @@ class AuditLog(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        verbose_name = "registro de auditoria"
+        verbose_name_plural = "registros de auditoria"
         indexes = [
             models.Index(fields=["barbershop", "created_at"]),
             models.Index(fields=["action", "created_at"]),
