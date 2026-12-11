@@ -1,11 +1,25 @@
 import os
+from email.utils import parseaddr
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-only-change-this-secret-key-before-deployment-please")
 DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true"
+MERCADOPAGO_ACCESS_TOKEN = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+MERCADOPAGO_WEBHOOK_SECRET = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "").strip()
+MERCADOPAGO_WEBHOOK_URL = os.getenv("MERCADOPAGO_WEBHOOK_URL", "").strip()
+
+if not DEBUG and not MERCADOPAGO_WEBHOOK_SECRET:
+    raise ImproperlyConfigured("MERCADOPAGO_WEBHOOK_SECRET é obrigatório em produção.")
+if not DEBUG and MERCADOPAGO_ACCESS_TOKEN and not MERCADOPAGO_ACCESS_TOKEN.startswith("APP_USR-"):
+    raise ImproperlyConfigured("Use em produção o Access Token do Mercado Pago iniciado por APP_USR-.")
+if not DEBUG and MERCADOPAGO_ACCESS_TOKEN and not MERCADOPAGO_WEBHOOK_URL.lower().startswith("https://"):
+    raise ImproperlyConfigured(
+        "MERCADOPAGO_WEBHOOK_URL HTTPS é obrigatório em produção quando o Mercado Pago está ativo."
+    )
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
@@ -108,12 +122,23 @@ EMAIL_BACKEND = os.getenv(
     else "django.core.mail.backends.console.EmailBackend" if DEBUG
     else "django.core.mail.backends.smtp.EmailBackend",
 )
-EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com").strip()
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "").strip()
+if EMAIL_HOST.lower() == "smtp.gmail.com":
+    EMAIL_HOST_PASSWORD = EMAIL_HOST_PASSWORD.replace(" ", "")
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() == "true"
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "Barbearia MDM <nao-responda@barbeariamdm.com>")
+DEFAULT_FROM_EMAIL = (
+    os.getenv("DEFAULT_FROM_EMAIL", "").strip()
+    or EMAIL_HOST_USER
+    or "Barbearia MDM <nao-responda@barbeariamdm.com>"
+)
+if EMAIL_HOST.lower() == "smtp.gmail.com" and EMAIL_HOST_USER:
+    if parseaddr(DEFAULT_FROM_EMAIL)[1].casefold() != EMAIL_HOST_USER.casefold():
+        raise ImproperlyConfigured(
+            "Para Gmail, DEFAULT_FROM_EMAIL deve usar o mesmo endereço de EMAIL_HOST_USER."
+        )
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()

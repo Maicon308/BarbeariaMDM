@@ -9,6 +9,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from billing.providers.mercadopago import MercadoPagoApiError
+
 from .models import (
     Appointment,
     Barbershop,
@@ -16,6 +18,7 @@ from .models import (
     BusinessHour,
     Client,
     Membership,
+    PlatformBillingSettings,
     Service,
     ShopSubscription,
     SubscriptionOrder,
@@ -188,9 +191,9 @@ class ShopRegistrationAndTenantTests(TestCase):
 
     @patch("billing.services.charge_payload", return_value={"qr_code_data_url": "data:image/svg+xml;base64,test"})
     @patch("billing.services.create_pix_charge")
-    @patch("billing.providers.banco_inter.is_configured", return_value=True)
-    def test_paid_onboarding_returns_automatic_inter_pix_charge(
-        self, _inter_configured, create_charge, _charge_payload
+    @patch("billing.providers.mercadopago.is_configured", return_value=True)
+    def test_paid_onboarding_returns_automatic_mercadopago_pix_charge(
+        self, _mercadopago_configured, create_charge, _charge_payload
     ):
         create_charge.return_value = SimpleNamespace(pix_copy_paste="000201pix")
 
@@ -213,6 +216,63 @@ class ShopRegistrationAndTenantTests(TestCase):
         self.assertEqual(response.data["pix"]["pix_copia_e_cola"], "000201pix")
         self.assertEqual(response.data["pix"]["qr_code_data_url"], "data:image/svg+xml;base64,test")
         self.assertEqual(response.data["order"]["status"], SubscriptionOrder.Status.PENDING)
+        create_charge.assert_called_once()
+        self.assertEqual(create_charge.call_args.args[1], "ana@example.com")
+
+    @patch("billing.providers.mercadopago.is_configured", return_value=False)
+    def test_paid_onboarding_keeps_manual_pix_when_mercado_pago_token_is_missing(self, _mp_configured):
+        PlatformBillingSettings.objects.create(
+            pix_key="chave-manual@example.com",
+            pix_recipient="Barbearia MDM",
+            pix_city="Sao Paulo",
+        )
+
+        response = self.client.post(
+            reverse("shop-onboarding"),
+            {
+                "name": "Barbearia Pix Manual",
+                "slug": "teste-pix-manual",
+                "owner_name": "Ana Silva",
+                "email": "ana-manual@example.com",
+                "username": "ana-manual-pix",
+                "password": "Complex-Random-Passphrase-82!",
+                "phone": "11999998888",
+                "plan_code": SubscriptionPlan.Code.PRO,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["pix"]["pix_key"], "chave-manual@example.com")
+        self.assertEqual(response.data["order"]["status"], SubscriptionOrder.Status.PENDING)
+        self.assertNotIn("pix_copia_e_cola", response.data["pix"])
+
+    @patch("billing.providers.mercadopago.is_configured", return_value=True)
+    @patch(
+        "billing.services.create_pix_charge",
+        side_effect=MercadoPagoApiError("Mercado Pago HTTP 401: invalid token"),
+    )
+    def test_onboarding_keeps_manual_checkout_available_when_provider_fails(self, create_charge, _mp_configured):
+        PlatformBillingSettings.objects.create(pix_key="manual@example.com")
+
+        response = self.client.post(
+            reverse("shop-onboarding"),
+            {
+                "name": "Barbearia Pix Alternativo",
+                "slug": "teste-pix-alternativo",
+                "owner_name": "Ana Silva",
+                "email": "ana-alternativo@example.com",
+                "username": "ana-alternativo",
+                "password": "Complex-Random-Passphrase-82!",
+                "phone": "11999998888",
+                "plan_code": SubscriptionPlan.Code.PRO,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["pix"]["pix_key"], "manual@example.com")
+        self.assertIn("HTTP 401", response.data["message"])
         create_charge.assert_called_once()
 
     def test_owner_from_shop_a_cannot_read_shop_b_staff_endpoint(self):

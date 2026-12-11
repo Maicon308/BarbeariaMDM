@@ -28,12 +28,12 @@ O painel registra a forma de pagamento informada pela equipe; ele não confirma 
 - Avaliação de 1 a 5 estrelas após o atendimento concluído, com nota média visível no perfil do barbeiro.
 - Painel do dono com visão geral, equipe, agenda e configuração de preços e serviço em destaque. Cada barbeiro acessa somente a própria agenda e desempenho; cada cliente acessa somente a própria conta.
 - Assinaturas independentes para cada barbearia: teste de 7 dias, 6 meses, 1 ano e 3 anos. O administrador da plataforma define preços e chave Pix.
-- Pagamento de assinatura: com a API Pix do Banco Inter configurada, a confirmação é automática e uma chave de ativação de uso único chega por e-mail; o responsável informa essa chave no sistema. Sem a integração, o Pix é manual e a administração confirma o recebimento.
+- Pagamento de assinatura: com o Mercado Pago configurado, o Pix é confirmado pelo webhook após validação na API e uma chave de ativação de uso único chega por e-mail. Sem `MERCADOPAGO_ACCESS_TOKEN`, o checkout mantém o Pix manual e a administração confirma o recebimento.
 - O painel do dono mostra o contador de expiração somente nos últimos 7 dias de um plano pago. Quando o acesso expira, a barbearia é direcionada à tela de renovação.
 
 No ambiente local, o acesso à plataforma é liberado ao usuário marcado como superusuário Django. Configure a chave Pix em `http://localhost:3000/plataforma`. Os preços dos planos são configurados nessa mesma tela e exibidos no site a partir dos valores salvos no backend. O teste gratuito dura 7 dias e inicia automaticamente no cadastro.
 
-Para confirmação automática via Inter, configure `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, os certificados mTLS em `./secrets`, `INTER_PIX_KEY` e uma URL HTTPS pública em `INTER_WEBHOOK_URL` no `.env`. O comando `docker compose exec backend python manage.py configure_banco_inter_webhook` registra o webhook. Sem essas credenciais e certificados, o checkout usa o Pix manual.
+Para confirmação automática, configure `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` e `MERCADOPAGO_WEBHOOK_URL` no `.env`. A API do Mercado Pago não usa certificado mTLS. Sem o Access Token, o checkout usa o Pix manual.
 
 As fotos locais da vitrine são de [Kawê Rodrigues](https://unsplash.com/photos/a-man-cutting-another-mans-hair-in-a-salon-JsiH9gv73n0) e [Redd Francisco](https://unsplash.com/photos/a-man-getting-his-hair-cut-by-a-hair-stylist-PDDvMlScofU), com crédito também exibido na página. Ambas são disponibilizadas sob a [licença Unsplash](https://unsplash.com/license).
 
@@ -66,7 +66,23 @@ python manage.py seed_local
 python manage.py runserver
 ```
 
-Ao rodar sem Docker, `manage.py` carrega o `.env` da raiz. Para Gmail, use `smtp.gmail.com`, porta `587`, TLS, o endereço completo em `EMAIL_HOST_USER` e uma senha de app em `EMAIL_HOST_PASSWORD`; deixe o remetente como o mesmo endereço autenticado.
+Ao rodar sem Docker, `manage.py` carrega o `.env` da raiz. Para Gmail, use `smtp.gmail.com`, porta `587`, TLS, o endereço completo em `EMAIL_HOST_USER` e uma senha de app de 16 caracteres em `EMAIL_HOST_PASSWORD`. `DEFAULT_FROM_EMAIL` deve ser o mesmo endereço autenticado. O remetente usa `EMAIL_HOST_USER` se `DEFAULT_FROM_EMAIL` ficar vazio.
+
+### Mercado Pago e Gmail SMTP
+
+Copie `.env.example` para `.env` e preencha as credenciais privadas no servidor. Use o Access Token de produção `APP_USR-...` em `MERCADOPAGO_ACCESS_TOKEN`; não coloque esse token no frontend nem no Git. Localmente, `MERCADOPAGO_WEBHOOK_SECRET` e `MERCADOPAGO_WEBHOOK_URL` podem ficar vazios. Para enviar a chave de ativação pelo Gmail, ative a verificação em duas etapas na conta, crie uma senha de app de 16 caracteres e preencha `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` e, se desejar, `DEFAULT_FROM_EMAIL` com esse mesmo endereço.
+
+Referências: [API Pix do Mercado Pago](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-payments/integration-configuration/integrate-pix?scope=prod) e [configuração e assinatura de Webhooks](https://www.mercadopago.com.br/developers/en/docs/iset/additional-content/your-integrations/notifications/webhooks).
+
+Com credenciais configuradas, use estes diagnósticos:
+
+```powershell
+cd backend
+python manage.py testar_email_gmail destino@exemplo.com
+python manage.py testar_pix_mp 1.00 destino@exemplo.com
+```
+
+O comando de e-mail envia uma mensagem real com uma chave fictícia. O comando Pix cria um pagamento real pendente no Mercado Pago para validar o token; ele não movimenta dinheiro até alguém pagar o QR Code. Não pague a cobrança de diagnóstico.
 
 Frontend, a partir de `frontend/`:
 
@@ -106,7 +122,8 @@ Exemplo de corpo da reserva:
 - Conecte o repositório no Coolify e use o `docker-compose.yml` como serviço Compose.
 - Configure domínio e HTTPS para o frontend e a API; defina `REACT_APP_API_URL` como a URL pública da API incluindo `/api/v1` e configure `CORS_ALLOWED_ORIGINS` com a origem pública do frontend. O endereço WebSocket é derivado da URL da API; configure `REACT_APP_WS_URL` somente se usar uma topologia diferente.
 - Configure `DJANGO_SECRET_KEY` com segredo aleatório, `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` e `CSRF_TRUSTED_ORIGINS`.
-- Configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` e `DEFAULT_FROM_EMAIL` para enviar chaves de ativação por SMTP. O webhook do Inter confirma a cobrança e dispara esse e-mail; no modo manual, a chave segue após a confirmação administrativa.
+- Configure no Coolify `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` e `MERCADOPAGO_WEBHOOK_URL`. Cadastre no painel de desenvolvedores do Mercado Pago o webhook HTTPS `https://SEU_DOMINIO/api/v1/webhooks/mercadopago/` para o tópico de pagamentos e copie o segredo de assinatura para `MERCADOPAGO_WEBHOOK_SECRET`. O segredo é obrigatório em produção; a URL HTTPS é obrigatória quando o token do Mercado Pago estiver ativo.
+- Configure `EMAIL_HOST=smtp.gmail.com`, `EMAIL_PORT=587`, `EMAIL_USE_TLS=true`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` (senha de app do Gmail) e `DEFAULT_FROM_EMAIL` igual ao endereço autenticado. O webhook consulta o pagamento na API oficial e, quando aprovado, dispara a chave por e-mail; no modo manual, a chave segue após a confirmação administrativa.
 - Substitua as credenciais de exemplo; use serviço/volume PostgreSQL persistente e backups testados. Não exponha a porta do PostgreSQL publicamente.
 - A camada Channels usa memória no Compose e funciona com uma instância Daphne. Para executar várias réplicas do backend, configure uma camada compartilhada, como Redis.
 - O compose fornecido é uma base de desenvolvimento/primeira implantação. Antes de produção, configure estratégia segura de secrets, TLS, observabilidade, política de backup/restore e migrações em janela controlada.

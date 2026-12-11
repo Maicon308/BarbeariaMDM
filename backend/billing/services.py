@@ -1,19 +1,20 @@
 import base64
 import hashlib
+import json
 import logging
 import uuid
-from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from appointments.audit import record_audit
-from appointments.models import Barbershop, SubscriptionOrder
+from appointments.models import Barbershop, LicenseKey, SubscriptionOrder
 
 from .models import PixCharge, PixWebhookEvent
-from .providers import banco_inter
+from .providers import mercadopago
 
 
 logger = logging.getLogger("billing.pix")
@@ -33,8 +34,19 @@ def qr_code_data_url(payload):
     return f"data:image/svg+xml;base64,{encoded}"
 
 
+def charge_qr_data_url(charge):
+    encoded = (charge.qr_code_base64 or "").strip()
+    if encoded:
+        if encoded.startswith("data:image/"):
+            return encoded
+        return f"data:image/png;base64,{encoded}"
+    if charge.pix_copy_paste:
+        return qr_code_data_url(charge.pix_copy_paste)
+    return ""
+
+
 def charge_payload(charge):
-    qr_code = qr_code_data_url(charge.pix_copy_paste)
+    qr_code = charge_qr_data_url(charge)
     return {
         "id": charge.order_id,
         "plan": charge.order.plan.name,
@@ -51,131 +63,193 @@ def charge_payload(charge):
     }
 
 
-def create_pix_charge(order, request=None):
-    txid = f"MDM{uuid.uuid4().hex}"  # 35 alphanumeric characters, within Pix's 26-35 limit.
-    charge = PixCharge.objects.create(order=order, txid=txid, amount=order.amount, pix_copy_paste="")
-    try:
-        response = banco_inter.create_immediate_charge(
-            txid,
-            order.amount,
-            f"Plano {order.plan.name} - {order.barbershop.name}",
-        )
-    except banco_inter.InterApiError:
-        charge.delete()
-        raise
-    charge.pix_copy_paste = response["pixCopiaECola"]
-    creation = response.get("calendario", {}).get("criacao")
-    if creation:
-        try:
-            from django.utils.dateparse import parse_datetime
+def create_pix_charge(order, payer_email, request=None):
+    if not mercadopago.is_configured():
+        raise mercadopago.MercadoPagoApiError("MERCADOPAGO_ACCESS_TOKEN não está configurado.")
+    if not payer_email:
+        raise mercadopago.MercadoPagoApiError("Informe o e-mail do responsável para gerar o Pix.")
 
-            created_at = parse_datetime(creation)
-            if created_at:
-                seconds = int(response.get("calendario", {}).get("expiracao", 3600))
-                charge.expires_at = created_at + timedelta(seconds=seconds)
-        except (TypeError, ValueError):
-            logger.info("Resposta Inter sem calendário de expiração utilizável; txid=%s", txid)
-    charge.save(update_fields=["pix_copy_paste", "expires_at", "updated_at"])
-    record_audit(
-        "billing.pix.charge_created",
-        request=request,
-        barbershop=order.barbershop,
-        details={"order_id": order.pk, "plan_code": order.plan.code, "amount": str(order.amount), "txid": txid},
+    charge, _ = PixCharge.objects.get_or_create(
+        order=order,
+        defaults={
+            "txid": f"MDM{uuid.uuid4().hex}",
+            "amount": order.amount,
+            "pix_copy_paste": "",
+        },
     )
+    if charge.amount != order.amount:
+        raise mercadopago.MercadoPagoApiError("O valor da cobrança não corresponde ao pedido.")
+    if charge.provider_payment_id and charge.pix_copy_paste and charge.qr_code_base64:
+        return charge
+    needs_audit_event = not charge.provider_payment_id
+
+    response = mercadopago.create_pix_payment(
+        amount=order.amount,
+        description=f"Plano {order.plan.name} - {order.barbershop.name}",
+        payer_email=payer_email,
+        external_reference=order.pk,
+        idempotency_key=charge.idempotency_key,
+    )
+    payment_id = str(response.get("id", "")).strip()
+    transaction_data = (response.get("point_of_interaction") or {}).get("transaction_data") or {}
+    qr_code = str(transaction_data.get("qr_code", "")).strip()
+    qr_code_base64 = str(transaction_data.get("qr_code_base64", "")).strip()
+    if not payment_id or not qr_code or not qr_code_base64:
+        raise mercadopago.MercadoPagoApiError(
+            "A API do Mercado Pago não retornou o ID e os dados completos do Pix."
+        )
+    if qr_code_base64.startswith("data:image/"):
+        qr_code_base64 = qr_code_base64.partition("base64,")[2]
+
+    try:
+        returned_expiration = parse_datetime(str(response.get("date_of_expiration", "")))
+    except ValueError:
+        returned_expiration = None
+    charge.provider_payment_id = payment_id
+    charge.pix_copy_paste = qr_code
+    charge.qr_code_base64 = qr_code_base64
+    charge.expires_at = returned_expiration
+    charge.save(
+        update_fields=[
+            "provider_payment_id",
+            "pix_copy_paste",
+            "qr_code_base64",
+            "expires_at",
+            "updated_at",
+        ]
+    )
+    if needs_audit_event:
+        record_audit(
+            "billing.pix.charge_created",
+            request=request,
+            barbershop=order.barbershop,
+            details={
+                "order_id": order.pk,
+                "plan_code": order.plan.code,
+                "amount": str(order.amount),
+                "provider_payment_id": payment_id,
+            },
+        )
     return charge
 
 
-def _verified_inter_payment(txid, end_to_end_id, amount):
-    remote_charge = banco_inter.get_immediate_charge(txid)
-    if remote_charge.get("status") != "CONCLUIDA":
-        return False
-    remote_payments = remote_charge.get("pix") or []
-    for payment in remote_payments:
-        try:
-            remote_amount = Decimal(str(payment.get("valor", "")))
-        except (InvalidOperation, TypeError):
-            continue
-        if payment.get("endToEndId") == end_to_end_id and remote_amount == amount:
-            return True
-    return False
+def _payment_reference_data(payment_id, payment):
+    returned_id = str(payment.get("id", "")).strip()
+    if returned_id != payment_id:
+        raise ValueError("O ID retornado pelo Mercado Pago não corresponde à notificação.")
+
+    external_reference = str(payment.get("external_reference", "")).strip()
+    if not external_reference.isdigit():
+        raise ValueError("O pagamento não está vinculado a um pedido válido.")
+    charge = (
+        PixCharge.objects.select_related("order__plan", "order__barbershop")
+        .filter(order_id=int(external_reference))
+        .first()
+    )
+    if not charge or charge.provider_payment_id != payment_id:
+        raise ValueError("Não existe uma cobrança correspondente a este pagamento.")
+
+    if payment.get("payment_method_id") != "pix":
+        raise ValueError("O pagamento informado não foi feito por Pix.")
+    currency = payment.get("currency_id")
+    if currency and currency != "BRL":
+        raise ValueError("A moeda do pagamento não é BRL.")
+    try:
+        amount = Decimal(str(payment.get("transaction_amount", ""))).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError):
+        raise ValueError("O Mercado Pago retornou um valor inválido.") from None
+    if amount != charge.amount:
+        raise ValueError("O valor confirmado não corresponde ao valor do pedido.")
+    return charge, amount
 
 
-class PaymentNotConfirmed(ValueError):
-    """The Inter API has not confirmed a callback yet; ask it to retry."""
+def process_mercadopago_webhook(payload, payment_id=None):
+    if not isinstance(payload, dict):
+        raise ValueError("O corpo do webhook deve ser um objeto JSON.")
+    notification_type = str(payload.get("type") or payload.get("topic") or "").lower()
+    if notification_type and notification_type != "payment":
+        return {"ignored": True, "type": notification_type}
 
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    payment_id = str(payment_id or data.get("id") or payload.get("id") or "").strip()
+    if not payment_id:
+        raise ValueError("O webhook não informou o ID do pagamento.")
 
-def process_pix_webhook(payload):
-    payments = payload.get("pix") if isinstance(payload, dict) else None
-    if not isinstance(payments, list) or not payments:
-        raise ValueError("O webhook deve conter uma lista pix.")
-    results = []
-    for payment in payments:
-        if not isinstance(payment, dict):
-            raise ValueError("O item de pagamento Pix é inválido.")
-        txid = str(payment.get("txid", ""))
-        end_to_end_id = str(payment.get("endToEndId", ""))
-        try:
-            amount = Decimal(str(payment.get("valor", ""))).quantize(Decimal("0.01"))
-        except (InvalidOperation, TypeError):
-            raise ValueError("O valor informado pelo webhook é inválido.")
-        if not txid or not end_to_end_id or amount <= 0:
-            raise ValueError("O webhook precisa informar txid, endToEndId e valor positivo.")
+    payment = mercadopago.get_payment(payment_id)
+    charge, amount = _payment_reference_data(payment_id, payment)
+    if payment.get("status") != "approved":
+        return {
+            "payment_id": payment_id,
+            "status": str(payment.get("status", "unknown")),
+            "duplicate": False,
+        }
 
-        previous = PixWebhookEvent.objects.filter(end_to_end_id=end_to_end_id).select_related("charge").first()
-        charge = PixCharge.objects.select_related("order__plan", "order__barbershop").filter(txid=txid).first()
-        if not charge or charge.amount != amount:
-            raise ValueError("Cobrança inexistente ou valor divergente.")
+    digest = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+    now = timezone.now()
+    with transaction.atomic():
+        Barbershop.objects.select_for_update().get(pk=charge.order.barbershop_id)
+        charge = (
+            PixCharge.objects.select_for_update()
+            .select_related("order__plan", "order__barbershop")
+            .get(pk=charge.pk)
+        )
+        order = SubscriptionOrder.objects.select_for_update().get(pk=charge.order_id)
+        previous = PixWebhookEvent.objects.filter(payment_id=payment_id).first()
         if previous:
             if previous.charge_id != charge.pk:
-                raise ValueError("O endToEndId já está associado a outra cobrança.")
-            results.append({"txid": txid, "duplicate": True})
-            continue
-        if not _verified_inter_payment(txid, end_to_end_id, amount):
-            logger.warning("Webhook Pix não validado no Inter; txid=%s", txid)
-            raise PaymentNotConfirmed("O Inter ainda não confirma esse pagamento.")
+                raise ValueError("O ID de pagamento já está associado a outra cobrança.")
+            return {"payment_id": payment_id, "duplicate": True}
 
-        digest = hashlib.sha256(repr(sorted(payment.items())).encode("utf-8")).hexdigest()
-        with transaction.atomic():
-            Barbershop.objects.select_for_update().get(pk=charge.order.barbershop_id)
-            charge = PixCharge.objects.select_for_update().select_related("order__plan", "order__barbershop").get(pk=charge.pk)
-            duplicate = PixWebhookEvent.objects.filter(end_to_end_id=end_to_end_id).first()
-            if duplicate:
-                if duplicate.charge_id != charge.pk:
-                    raise ValueError("O endToEndId já está associado a outra cobrança.")
-                results.append({"txid": txid, "duplicate": True})
-                continue
-            if charge.status == PixCharge.Status.PAID:
-                raise ValueError("Esta cobrança já foi liquidada por outro pagamento.")
-            order = SubscriptionOrder.objects.select_for_update().get(pk=charge.order_id)
-            if order.status == SubscriptionOrder.Status.PAID:
-                raise ValueError("Este pedido já foi processado.")
+        if order.status == SubscriptionOrder.Status.PAID or charge.status == PixCharge.Status.PAID:
             PixWebhookEvent.objects.create(
                 charge=charge,
-                txid=txid,
-                end_to_end_id=end_to_end_id,
+                txid=charge.txid,
+                payment_id=payment_id,
                 payload_digest=digest,
             )
-            now = timezone.now()
-            charge.status = PixCharge.Status.PAID
-            charge.end_to_end_id = end_to_end_id
-            charge.paid_at = now
-            charge.save(update_fields=["status", "end_to_end_id", "paid_at", "updated_at"])
-            order.status = SubscriptionOrder.Status.PAID
-            order.paid_at = now
-            order.save(update_fields=["status", "paid_at"])
+            return {"payment_id": payment_id, "duplicate": True}
+        if order.status != SubscriptionOrder.Status.PENDING:
+            raise ValueError("O pedido não está aguardando pagamento.")
+
+        PixWebhookEvent.objects.create(
+            charge=charge,
+            txid=charge.txid,
+            payment_id=payment_id,
+            payload_digest=digest,
+        )
+        charge.status = PixCharge.Status.PAID
+        charge.paid_at = now
+        charge.save(update_fields=["status", "paid_at", "updated_at"])
+        order.status = SubscriptionOrder.Status.PAID
+        order.paid_at = now
+        order.save(update_fields=["status", "paid_at"])
+
+        activation_code = None
+        if not LicenseKey.objects.filter(order=order).exists():
             from appointments.subscription_views import issue_license_key
 
-            activation_code = issue_license_key(order.plan, assigned_to=order.barbershop, order=order)
-            record_audit(
-                "billing.pix.payment_confirmed",
-                barbershop=order.barbershop,
-                details={"order_id": order.pk, "plan_code": order.plan.code, "amount": str(amount), "txid": txid, "end_to_end_id": end_to_end_id},
+            activation_code = issue_license_key(
+                order.plan,
+                assigned_to=order.barbershop,
+                order=order,
             )
+        record_audit(
+            "billing.pix.payment_confirmed",
+            barbershop=order.barbershop,
+            details={
+                "order_id": order.pk,
+                "plan_code": order.plan.code,
+                "amount": str(amount),
+                "provider_payment_id": payment_id,
+            },
+        )
+        if activation_code:
             transaction.on_commit(
                 lambda order_id=order.pk, code=activation_code: _deliver_activation_key(order_id, code)
             )
-        results.append({"txid": txid, "duplicate": False})
-    return results
+    return {"payment_id": payment_id, "duplicate": False}
 
 
 def _deliver_activation_key(order_id, code):
@@ -184,7 +258,7 @@ def _deliver_activation_key(order_id, code):
         owner = order.barbershop.memberships.select_related("user").filter(role="owner", is_active=True).first()
         if not owner or not owner.user.email:
             order.email_sent_at = None
-            order.email_delivery_error = "Cadastre um e-mail para o responsavel da barbearia."
+            order.email_delivery_error = "Cadastre um e-mail para o responsável da barbearia."
             order.save(update_fields=["email_sent_at", "email_delivery_error"])
             return
         from appointments.subscription_views import send_activation_email
@@ -194,4 +268,4 @@ def _deliver_activation_key(order_id, code):
         order.email_delivery_error = email_error
         order.save(update_fields=["email_sent_at", "email_delivery_error"])
     except Exception:
-        logger.exception("Falha ao enviar chave de ativacao order_id=%s", order_id)
+        logger.exception("Falha ao enviar chave de ativação do pedido order_id=%s", order_id)

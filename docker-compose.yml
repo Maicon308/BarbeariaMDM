@@ -9,21 +9,15 @@ x-app-environment: &app-environment
   DJANGO_SECURE_SSL_REDIRECT: ${DJANGO_SECURE_SSL_REDIRECT:-false}
   DJANGO_HSTS_SECONDS: ${DJANGO_HSTS_SECONDS:-31536000}
   EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
-  EMAIL_HOST: ${EMAIL_HOST:-}
+  EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
   EMAIL_PORT: ${EMAIL_PORT:-587}
   EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
   EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
   EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}
   DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
-  INTER_CLIENT_ID: ${INTER_CLIENT_ID:-}
-  INTER_CLIENT_SECRET: ${INTER_CLIENT_SECRET:-}
-  INTER_CERT_PATH: ${INTER_CERT_PATH:-/run/secrets/inter.crt}
-  INTER_KEY_PATH: ${INTER_KEY_PATH:-/run/secrets/inter.key}
-  INTER_PIX_KEY: ${INTER_PIX_KEY:-}
-  INTER_WEBHOOK_URL: ${INTER_WEBHOOK_URL:-}
-  INTER_SANDBOX: ${INTER_SANDBOX:-true}
-  INTER_BASE_URL: ${INTER_BASE_URL:-https://cdpj.partners.bancointer.com.br}
-  INTER_SANDBOX_BASE_URL: ${INTER_SANDBOX_BASE_URL:-https://cdpj-sandbox.partners.bancointer.com.br}
+  MERCADOPAGO_ACCESS_TOKEN: ${MERCADOPAGO_ACCESS_TOKEN:-}
+  MERCADOPAGO_WEBHOOK_SECRET: ${MERCADOPAGO_WEBHOOK_SECRET:-}
+  MERCADOPAGO_WEBHOOK_URL: ${MERCADOPAGO_WEBHOOK_URL:-}
   WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
   WHATSAPP_API_KEY: ${WHATSAPP_API_KEY:-}
   WHATSAPP_INSTANCE: ${WHATSAPP_INSTANCE:-}
@@ -59,8 +53,6 @@ services:
   backend:
     build: ./backend
     environment: *app-environment
-    volumes:
-      - ./secrets:/run/secrets:ro
     ports:
       - "8000:8000"
     depends_on:
@@ -84,8 +76,6 @@ services:
     build: ./backend
     command: ["python", "manage.py", "process_notification_outbox"]
     environment: *app-environment
-    volumes:
-      - ./secrets:/run/secrets:ro
     depends_on:
       backend:
         condition: service_healthy

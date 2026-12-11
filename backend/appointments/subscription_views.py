@@ -165,12 +165,12 @@ class PublicPlansView(APIView):
 
     def get(self, request):
         plans = SubscriptionPlan.objects.filter(is_active=True)
-        from billing.providers.banco_inter import is_configured
+        from billing.providers.mercadopago import is_configured
 
         return Response({
             "plans": [plan_payload(plan) for plan in plans],
             "pix": pix_payload(),
-            "inter_pix_enabled": is_configured(),
+            "mercadopago_pix_enabled": is_configured(),
         })
 
 
@@ -253,15 +253,21 @@ class ShopOnboardingView(APIView):
             order = SubscriptionOrder.objects.create(
                 barbershop=shop, plan=plan, amount=plan.price
             )
-        from billing.providers.banco_inter import InterApiError, is_configured
+        from billing.providers.mercadopago import MercadoPagoApiError, is_configured
 
+        automatic_pix_error = ""
         if is_configured():
             from billing.services import charge_payload, create_pix_charge
 
             try:
-                charge = create_pix_charge(order, request=request)
-            except InterApiError:
-                logger.exception("Falha ao criar Pix automatico no cadastro order_id=%s", order.pk)
+                charge = create_pix_charge(order, email, request=request)
+            except MercadoPagoApiError as error:
+                logger.warning(
+                    "Falha ao criar Pix do Mercado Pago no cadastro order_id=%s: %s",
+                    order.pk,
+                    error,
+                )
+                automatic_pix_error = str(error)
             else:
                 charge_data = charge_payload(charge)
                 return Response(
@@ -292,7 +298,11 @@ class ShopOnboardingView(APIView):
                 "order": {"id": order.pk, "status": order.status, "amount": str(order.amount)},
                 "pix": pix_payload(),
                 "email_delivery_ready": email_delivery_ready(),
-                "message": "Faça o Pix e aguarde a confirmação. A chave de ativação será liberada após a conferência.",
+                "message": (
+                    f"A cobrança automática falhou ({automatic_pix_error}). Use o Pix manual e aguarde a conferência."
+                    if automatic_pix_error
+                    else "Faça o Pix manual e aguarde a conferência. A chave será liberada após a confirmação."
+                ),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -468,9 +478,9 @@ class OwnerSubscriptionView(APIView):
         charge = getattr(order, "pix_charge", None)
         if not charge or not charge.pix_copy_paste:
             return ""
-        from billing.services import qr_code_data_url
+        from billing.services import charge_qr_data_url
 
-        return qr_code_data_url(charge.pix_copy_paste)
+        return charge_qr_data_url(charge)
 
     def post(self, request, slug):
         member = owner_membership(request, slug)
@@ -494,21 +504,21 @@ class OwnerSubscriptionView(APIView):
             plan=plan,
             amount=plan.price,
         )
-        from billing.providers.banco_inter import InterApiError, is_configured
+        from billing.providers.mercadopago import MercadoPagoApiError, is_configured
 
         if is_configured():
             from billing.services import charge_payload, create_pix_charge
 
             try:
-                charge = create_pix_charge(order, request=request)
-            except InterApiError as error:
+                charge = create_pix_charge(order, email, request=request)
+            except MercadoPagoApiError as error:
                 logger.exception("Falha ao criar Pix order_id=%s", order.pk)
                 return Response({"detail": str(error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
             return Response(
                 {
                     **charge_payload(charge),
                     "email_delivery_ready": email_delivery_ready(),
-                    "message": "Pague pelo QR Code ou código Pix; a assinatura será ativada automaticamente.",
+                    "message": "Pague pelo QR Code ou código Pix; a assinatura será ativada automaticamente após a confirmação do Mercado Pago.",
                 },
                 status=status.HTTP_201_CREATED,
             )

@@ -1,67 +1,187 @@
-import os
+import hashlib
+import hmac
+import uuid
 from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
+from io import StringIO
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.core import mail
-from django.test import TestCase, override_settings
+from django.core.management import call_command, CommandError
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from appointments.models import Barbershop, LicenseKey, Membership, ShopSubscription, SubscriptionOrder, SubscriptionPlan
+from appointments.models import (
+    Barbershop,
+    LicenseKey,
+    Membership,
+    ShopSubscription,
+    SubscriptionOrder,
+    SubscriptionPlan,
+)
 
 from .models import PixCharge, PixWebhookEvent
-from .providers import banco_inter
-from .services import process_pix_webhook
+from .providers import mercadopago
+from .services import charge_payload, create_pix_charge
 
 
-class BancoInterProviderTests(TestCase):
-    def test_oauth_and_immediate_charge_use_mtls_and_pix_v2(self):
-        cert = Path("/fake/inter.crt")
-        key = Path("/fake/inter.key")
-        with patch("billing.providers.banco_inter.Path.is_file", return_value=True):
-            env = {
-                "INTER_CLIENT_ID": "client-id",
-                "INTER_CLIENT_SECRET": "client-secret",
-                "INTER_CERT_PATH": str(cert),
-                "INTER_KEY_PATH": str(key),
-                "INTER_PIX_KEY": "billing@example.com",
-                "INTER_SANDBOX": "true",
-            }
-            oauth_response = Mock()
-            oauth_response.json.return_value = {"access_token": "access-token", "expires_in": 3600}
-            oauth_response.raise_for_status.return_value = None
-            charge_response = Mock()
-            charge_response.content = b"{}"
-            charge_response.json.return_value = {"txid": "MDM" + "a" * 32, "pixCopiaECola": "000201pix"}
-            charge_response.raise_for_status.return_value = None
-            cache.delete(banco_inter.TOKEN_CACHE_KEY)
+class MercadoPagoProviderTests(TestCase):
+    @override_settings(
+        MERCADOPAGO_ACCESS_TOKEN="APP_USR-test-token",
+        MERCADOPAGO_WEBHOOK_URL="https://example.test/api/v1/webhooks/mercadopago/",
+    )
+    @patch("billing.providers.mercadopago.requests.request")
+    def test_pix_payment_uses_bearer_idempotency_and_https_notification(self, request_mock):
+        response = Mock(ok=True, status_code=201, content=b"{}")
+        response.json.return_value = {"id": 123, "status": "pending"}
+        request_mock.return_value = response
+        idempotency_key = str(uuid.uuid4())
 
-            with patch.dict(os.environ, env, clear=False), patch(
-                "billing.providers.banco_inter.requests.post", return_value=oauth_response
-            ) as oauth_post, patch(
-                "billing.providers.banco_inter.requests.request", return_value=charge_response
-            ) as api_request:
-                txid = "MDM" + "a" * 32
-                payload = banco_inter.create_immediate_charge(txid, Decimal("89.90"), "Plano Pro")
+        result = mercadopago.create_pix_payment(
+            amount=Decimal("89.90"),
+            description="Plano Pro - Barbearia Central",
+            payer_email="dono@example.com",
+            external_reference=42,
+            idempotency_key=idempotency_key,
+        )
 
-            oauth_post.assert_called_once()
-            self.assertEqual(oauth_post.call_args.args[0], "https://cdpj-sandbox.partners.bancointer.com.br/oauth/v2/token")
-            self.assertEqual(oauth_post.call_args.kwargs["cert"], (str(cert), str(key)))
-            self.assertEqual(oauth_post.call_args.kwargs["data"]["grant_type"], "client_credentials")
-            self.assertIn("cob.write", oauth_post.call_args.kwargs["data"]["scope"])
-            api_request.assert_called_once()
-            self.assertEqual(api_request.call_args.args[:2], ("PUT", f"https://cdpj-sandbox.partners.bancointer.com.br/pix/v2/cob/{txid}"))
-            self.assertEqual(api_request.call_args.kwargs["cert"], (str(cert), str(key)))
-            self.assertEqual(api_request.call_args.kwargs["json"]["valor"]["original"], "89.90")
-            self.assertEqual(payload["pixCopiaECola"], "000201pix")
+        request_mock.assert_called_once()
+        method, url = request_mock.call_args.args[:2]
+        options = request_mock.call_args.kwargs
+        self.assertEqual((method, url), ("POST", "https://api.mercadopago.com/v1/payments"))
+        self.assertEqual(options["headers"]["Authorization"], "Bearer APP_USR-test-token")
+        self.assertEqual(options["headers"]["Content-Type"], "application/json")
+        self.assertEqual(options["headers"]["X-Idempotency-Key"], idempotency_key)
+        self.assertEqual(options["json"]["transaction_amount"], 89.9)
+        self.assertEqual(options["json"]["description"], "Plano Pro - Barbearia Central")
+        self.assertEqual(options["json"]["payment_method_id"], "pix")
+        self.assertEqual(options["json"]["payer"], {"email": "dono@example.com"})
+        self.assertEqual(options["json"]["external_reference"], "42")
+        self.assertEqual(
+            options["json"]["notification_url"],
+            "https://example.test/api/v1/webhooks/mercadopago/",
+        )
+        self.assertEqual(result["id"], 123)
+
+    @override_settings(
+        MERCADOPAGO_ACCESS_TOKEN="APP_USR-test-token",
+        MERCADOPAGO_WEBHOOK_URL="http://localhost:8000/api/v1/webhooks/mercadopago/",
+    )
+    @patch("billing.providers.mercadopago.requests.request")
+    def test_non_https_notification_url_is_not_sent(self, request_mock):
+        response = Mock(ok=True, status_code=201, content=b"{}")
+        response.json.return_value = {"id": 123}
+        request_mock.return_value = response
+
+        mercadopago.create_pix_payment(
+            amount=Decimal("1.00"),
+            description="Teste",
+            payer_email="dono@example.com",
+            external_reference=42,
+            idempotency_key=str(uuid.uuid4()),
+        )
+
+        self.assertNotIn("notification_url", request_mock.call_args.kwargs["json"])
+
+    @override_settings(MERCADOPAGO_ACCESS_TOKEN="APP_USR-test-token")
+    @patch("billing.providers.mercadopago.requests.request")
+    def test_payment_lookup_uses_authorized_payments_api(self, request_mock):
+        response = Mock(ok=True, status_code=200, content=b"{}")
+        response.json.return_value = {"id": 123, "status": "approved"}
+        request_mock.return_value = response
+
+        payment = mercadopago.get_payment("123")
+
+        request_mock.assert_called_once_with(
+            "GET",
+            "https://api.mercadopago.com/v1/payments/123",
+            headers={
+                "Authorization": "Bearer APP_USR-test-token",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            json=None,
+            timeout=(5, 20),
+        )
+        self.assertEqual(payment["status"], "approved")
 
 
-class PixWebhookTests(TestCase):
+class MercadoPagoDiagnosticCommandTests(SimpleTestCase):
+    @override_settings(MERCADOPAGO_ACCESS_TOKEN="APP_USR-test-token")
+    @patch(
+        "billing.management.commands.testar_pix_mp.mercadopago.create_pix_payment",
+        return_value={
+            "id": 123456,
+            "point_of_interaction": {
+                "transaction_data": {"qr_code": "123456789012345678901234-rest"}
+            },
+        },
+    )
+    def test_command_creates_a_diagnostic_payment_without_exposing_full_qr(self, create_payment):
+        output = StringIO()
+
+        call_command("testar_pix_mp", "1.00", "dono@example.com", stdout=output)
+
+        self.assertEqual(create_payment.call_args.kwargs["amount"], Decimal("1.00"))
+        self.assertEqual(create_payment.call_args.kwargs["payer_email"], "dono@example.com")
+        self.assertIn("ID do pagamento: 123456", output.getvalue())
+        self.assertIn("123456789012345678901234...", output.getvalue())
+        self.assertNotIn("123456789012345678901234-rest", output.getvalue())
+
+    @override_settings(MERCADOPAGO_ACCESS_TOKEN="")
+    def test_command_requires_a_configured_access_token(self):
+        with self.assertRaisesMessage(CommandError, "Defina MERCADOPAGO_ACCESS_TOKEN"):
+            call_command("testar_pix_mp", "1.00", "dono@example.com", stdout=StringIO())
+
+
+class PixChargeCreationTests(TestCase):
+    def setUp(self):
+        self.shop = Barbershop.objects.create(name="Barbearia Pix", slug="barbearia-charge")
+        self.plan = SubscriptionPlan.objects.get(code=SubscriptionPlan.Code.PRO)
+        self.order = SubscriptionOrder.objects.create(
+            barbershop=self.shop,
+            plan=self.plan,
+            amount=Decimal("89.90"),
+        )
+
+    @override_settings(MERCADOPAGO_ACCESS_TOKEN="APP_USR-test-token")
+    @patch("billing.providers.mercadopago.create_pix_payment")
+    def test_charge_persists_payment_id_copy_paste_and_qr_from_mercado_pago(self, create_payment):
+        create_payment.return_value = {
+            "id": 987654321,
+            "status": "pending",
+            "date_of_expiration": "2026-12-11T12:00:00.000-03:00",
+            "point_of_interaction": {
+                "transaction_data": {
+                    "qr_code": "000201copy-and-paste",
+                    "qr_code_base64": "aW1hZ2UtZGF0YQ==",
+                }
+            },
+        }
+
+        charge = create_pix_charge(self.order, "dono@example.com")
+
+        self.assertEqual(charge.provider_payment_id, "987654321")
+        self.assertEqual(charge.pix_copy_paste, "000201copy-and-paste")
+        self.assertEqual(charge.qr_code_base64, "aW1hZ2UtZGF0YQ==")
+        self.assertEqual(charge_payload(charge)["pix"]["qr_code_data_url"], "data:image/png;base64,aW1hZ2UtZGF0YQ==")
+        self.assertEqual(create_payment.call_args.kwargs["external_reference"], self.order.pk)
+        self.assertEqual(create_payment.call_args.kwargs["payer_email"], "dono@example.com")
+        self.assertEqual(create_payment.call_args.kwargs["idempotency_key"], charge.idempotency_key)
+
+        retry = create_pix_charge(self.order, "dono@example.com")
+        self.assertEqual(retry.pk, charge.pk)
+        create_payment.assert_called_once()
+
+
+class MercadoPagoWebhookTests(TestCase):
+    SECRET = "webhook-test-secret"
+    REQUEST_ID = "request-id-123"
+    PAYMENT_ID = "987654321"
+
     def setUp(self):
         self.client = APIClient()
         self.shop = Barbershop.objects.create(name="Barbearia Pix", slug="barbearia-pix")
@@ -92,75 +212,115 @@ class PixWebhookTests(TestCase):
         self.charge = PixCharge.objects.create(
             order=self.order,
             txid="MDM" + "b" * 32,
+            provider_payment_id=self.PAYMENT_ID,
             amount=Decimal("89.90"),
             pix_copy_paste="000201pix",
+            qr_code_base64="aW1hZ2U=",
         )
-        self.end_to_end_id = "E" + "1" * 31
         self.payload = {
-            "pix": [{
-                "txid": self.charge.txid,
-                "endToEndId": self.end_to_end_id,
-                "valor": "89.90",
-            }]
+            "action": "payment.updated",
+            "api_version": "v1",
+            "data": {"id": self.PAYMENT_ID},
+            "type": "payment",
         }
-        self.remote_charge = {
-            "status": "CONCLUIDA",
-            "pix": [{"endToEndId": self.end_to_end_id, "valor": "89.90"}],
+        self.approved_payment = {
+            "id": int(self.PAYMENT_ID),
+            "status": "approved",
+            "external_reference": str(self.order.pk),
+            "payment_method_id": "pix",
+            "currency_id": "BRL",
+            "transaction_amount": 89.90,
         }
 
-    @patch("billing.services.banco_inter.get_immediate_charge")
-    def test_webhook_emails_activation_key_and_activates_only_after_key_use(self, verify_charge):
-        verify_charge.return_value = self.remote_charge
+    def signature(self, payment_id=None):
+        timestamp = "1704908010"
+        manifest = f"id:{payment_id or self.PAYMENT_ID};request-id:{self.REQUEST_ID};ts:{timestamp};"
+        digest = hmac.new(self.SECRET.encode(), manifest.encode(), hashlib.sha256).hexdigest()
+        return f"ts={timestamp},v1={digest}"
+
+    def post_webhook(self, signature=None):
+        return self.client.post(
+            f"{reverse('mercadopago-webhook')}?data.id={self.PAYMENT_ID}",
+            self.payload,
+            format="json",
+            HTTP_X_SIGNATURE=signature or self.signature(),
+            HTTP_X_REQUEST_ID=self.REQUEST_ID,
+        )
+
+    @override_settings(
+        MERCADOPAGO_WEBHOOK_SECRET=SECRET,
+        MERCADOPAGO_ACCESS_TOKEN="APP_USR-test-token",
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="billing@example.com",
+    )
+    @patch("billing.providers.mercadopago.get_payment")
+    def test_approved_webhook_checks_mercado_pago_and_delivers_one_activation_email(self, get_payment):
+        get_payment.return_value = self.approved_payment
         original_expiry = self.subscription.ends_at
 
-        with override_settings(
-            EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-            DEFAULT_FROM_EMAIL="billing@example.com",
-        ):
-            with self.captureOnCommitCallbacks(execute=True):
-                first = process_pix_webhook(self.payload)
-                second = process_pix_webhook(self.payload)
+        with self.captureOnCommitCallbacks(execute=True):
+            first = self.post_webhook()
+            second = self.post_webhook()
 
-        self.assertEqual(first, [{"txid": self.charge.txid, "duplicate": False}])
-        self.assertEqual(second, [{"txid": self.charge.txid, "duplicate": True}])
-        self.assertEqual(ShopSubscription.objects.get(pk=self.subscription.pk).ends_at, original_expiry)
-        self.assertEqual(SubscriptionOrder.objects.get(pk=self.order.pk).status, SubscriptionOrder.Status.PAID)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data["payment"]["duplicate"], False)
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(second.data["payment"]["duplicate"], True)
+        self.assertEqual(get_payment.call_count, 2)
+        self.assertEqual(
+            SubscriptionOrder.objects.get(pk=self.order.pk).status,
+            SubscriptionOrder.Status.PAID,
+        )
         self.assertEqual(PixCharge.objects.get(pk=self.charge.pk).status, PixCharge.Status.PAID)
-        self.assertEqual(PixWebhookEvent.objects.filter(end_to_end_id=self.end_to_end_id).count(), 1)
+        self.assertEqual(PixWebhookEvent.objects.filter(payment_id=self.PAYMENT_ID).count(), 1)
         self.assertEqual(LicenseKey.objects.filter(order=self.order, is_active=True).count(), 1)
         self.assertIsNotNone(SubscriptionOrder.objects.get(pk=self.order.pk).email_sent_at)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Sua chave de ativacao unica e:", mail.outbox[0].body)
-        verify_charge.assert_called_once_with(self.charge.txid)
+        self.assertEqual(ShopSubscription.objects.get(pk=self.subscription.pk).ends_at, original_expiry)
 
         activation_code = mail.outbox[0].body.split("Sua chave de ativacao unica e:\n", 1)[1].split("\n", 1)[0]
         self.client.force_authenticate(user=self.owner)
-        response = self.client.post(
+        activation = self.client.post(
             reverse("shop-license-activate", args=[self.shop.slug]),
             {"license_key": activation_code},
             format="json",
         )
-        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(activation.status_code, 200, activation.data)
         self.assertEqual(
             ShopSubscription.objects.get(pk=self.subscription.pk).ends_at,
             original_expiry + timedelta(days=self.plan.duration_days),
         )
 
-    @patch("billing.services.banco_inter.get_immediate_charge")
-    def test_public_webhook_returns_success_after_bank_verification(self, verify_charge):
-        verify_charge.return_value = self.remote_charge
+    @override_settings(MERCADOPAGO_WEBHOOK_SECRET=SECRET)
+    @patch("billing.providers.mercadopago.get_payment")
+    def test_invalid_signature_is_rejected_before_payment_lookup(self, get_payment):
+        response = self.post_webhook(signature="ts=123,v1=invalid")
 
-        response = self.client.post(reverse("banco-inter-pix-webhook"), self.payload, format="json")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["received"], 1)
-
-    @patch("billing.services.banco_inter.get_immediate_charge")
-    def test_unconfirmed_or_forged_payment_does_not_activate_subscription(self, verify_charge):
-        verify_charge.return_value = {"status": "ATIVA", "pix": []}
-
-        with self.assertRaises(ValueError):
-            process_pix_webhook(self.payload)
-
+        self.assertEqual(response.status_code, 401)
+        get_payment.assert_not_called()
         self.assertEqual(SubscriptionOrder.objects.get(pk=self.order.pk).status, SubscriptionOrder.Status.PENDING)
-        self.assertEqual(PixCharge.objects.get(pk=self.charge.pk).status, PixCharge.Status.PENDING)
+
+    @override_settings(MERCADOPAGO_WEBHOOK_SECRET=SECRET)
+    @patch("billing.providers.mercadopago.get_payment")
+    def test_pending_payment_does_not_activate_order_or_create_license_key(self, get_payment):
+        get_payment.return_value = {**self.approved_payment, "status": "pending"}
+
+        response = self.post_webhook()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["payment"]["status"], "pending")
+        self.assertEqual(SubscriptionOrder.objects.get(pk=self.order.pk).status, SubscriptionOrder.Status.PENDING)
+        self.assertFalse(LicenseKey.objects.filter(order=self.order).exists())
+        self.assertFalse(PixWebhookEvent.objects.exists())
+
+    @override_settings(MERCADOPAGO_WEBHOOK_SECRET=SECRET)
+    @patch("billing.providers.mercadopago.get_payment")
+    def test_amount_mismatch_does_not_activate_order(self, get_payment):
+        get_payment.return_value = {**self.approved_payment, "transaction_amount": 1.00}
+
+        response = self.post_webhook()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(SubscriptionOrder.objects.get(pk=self.order.pk).status, SubscriptionOrder.Status.PENDING)
+        self.assertFalse(LicenseKey.objects.filter(order=self.order).exists())
